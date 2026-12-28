@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PodVoice</string>
+
+    <!-- Navigation -->
+    <string name="nav_dashboard">Пульт</string>
+    <string name="nav_gestures">Жесты</string>
+    <string name="nav_setup">Samsung S22</string>
+
+    <!-- Header & Status -->
+    <string name="hero_subtitle_airpods">AirPods 4 • Samsung S22</string>
+    <string name="status_connected">Подключены</string>
+    <string name="status_bridge_listening">Мост активен</string>
+    <string name="status_waiting_device">Ожидание AirPods</string>
+    <string name="status_bluetooth_off">Bluetooth выключен</string>
+    <string name="status_permission_needed">Нужен доступ Bluetooth</string>
+    <string name="device_not_selected">Наушники не выбраны</string>
+    <string name="device_auto_detect">Автопоиск AirPods</string>
+
+    <!-- Battery & Telemetry -->
+    <string name="battery_left">Левый</string>
+    <string name="battery_right">Правый</string>
+    <string name="battery_case">Кейс</string>
+    <string name="battery_unavailable">—</string>
+    <string name="in_ear_label">В ушах</string>
+    <string name="ble_telemetry_hint">Заряд появится при BLE-сигнале от AirPods рядом</string>
+
+    <!-- Primary Controls -->
+    <string name="bridge_title">Мост голосового ассистента</string>
+    <string name="bridge_desc_active">Перехват удержания ножки AirPods 4 работает в фоне</string>
+    <string name="bridge_desc_inactive">Включите для вызова ассистента удержанием ножки</string>
+    <string name="action_test_assistant">Тест вызова</string>
+    <string name="action_select_device">Выбрать AirPods</string>
+    <string name="action_start_bridge">Запустить мост</string>
+    <string name="action_stop_bridge">Остановить мост</string>
+    <string name="action_grant_permissions">Выдать разрешения</string>
+
+    <!-- Active Gesture Summary -->
+    <string name="summary_gesture_title">Удержание ножки AirPods 4</string>
+    <string name="summary_gesture_subtitle">Поведение как у Siri на iPhone</string>
+    <string name="summary_target_assistant">Ассистент</string>
+    <string name="summary_chime_on">Звук: Вкл</string>
+    <string name="summary_chime_off">Звук: Выкл</string>
+    <string name="summary_sco_on">Микрофон AirPods</string>
+    <string name="summary_sco_off">Микрофон телефона</string>
+    <string name="summary_lockscreen_on">На экране блокировки</string>
+    <string name="summary_lockscreen_off">Только разблок.</string>
+
+    <!-- Gestures & Assistant Screen -->
+    <string name="section_target_assistant">Целевой ассистент на телефоне</string>
+    <string name="section_target_assistant_desc">Выберите ассистента, который откроется при длительном удержании кнопки на ножке AirPods 4.</string>
+    <string name="assistant_default_system">Системный ассистент по умолчанию</string>
+    <string name="assistant_default_system_desc">Запускает выбранного в настройках Samsung ассистента (Google / Gemini / Bixby)</string>
+    <string name="assistant_google">Google Ассистент / Gemini</string>
+    <string name="assistant_google_desc">Голосовой поиск и ассистент Google напрямую</string>
+    <string name="assistant_bixby">Samsung Bixby</string>
+    <string name="assistant_bixby_desc">Встроенный голосовой ассистент Samsung One UI</string>
+
+    <string name="section_interception_modes">Каналы перехвата AirPods 4</string>
+    <string name="mode_voice_command_title">HFP Voice Command (как Siri)</string>
+    <string name="mode_voice_command_desc">Прямой перехват сигнала длительного удержания ножки через Bluetooth HFP. Назначьте PodVoice обработчиком голосовых команд при первом срабатывании.</string>
+    <string name="mode_sco_monitor_title">Монитор канала Bluetooth HFP/SCO</string>
+    <string name="mode_sco_monitor_desc">Отслеживает активацию голосового аудиоканала AirPods в фоне, включая заблокированный экран на Samsung S22.</string>
+    <string name="mode_media_fallback_title">Резервный перехват медиа-кнопки</string>
+    <string name="mode_media_fallback_desc">Запускает ассистент при длительном удержании или тройном нажатии кнопки гарнитуры (полезно для AirPods 4 с ANC).</string>
+
+    <string name="section_aap_title">Настройка ножки AirPods 4 (AAP)</string>
+    <string name="section_aap_desc">Для AirPods 4 с шумоподавлением (ANC) удержание по умолчанию переключает режимы шума. Можно отправить команду Apple Accessory Protocol на подключённые AirPods, чтобы назначить удержание на голосовой ассистент.</string>
+    <string name="aap_left_stem">Левый наушник</string>
+    <string name="aap_right_stem">Правый наушник</string>
+    <string name="aap_action_assistant">Ассистент (Siri)</string>
+    <string name="aap_action_noise">Шумоподавление</string>
+    <string name="aap_apply_button">Применить к AirPods 4</string>
+
+    <string name="section_siri_feel">Ощущения как на iPhone</string>
+    <string name="setting_chime_title">Звуковой сигнал активации</string>
+    <string name="setting_chime_desc">Короткий двойной тон в наушниках перед началом прослушивания</string>
+    <string name="setting_haptic_title">Тактильный отклик</string>
+    <string name="setting_haptic_desc">Лёгкая вибрация на телефоне при срабатывании удержания</string>
+    <string name="setting_sco_title">Микрофон AirPods (Bluetooth SCO)</string>
+    <string name="setting_sco_desc">Автоматически направлять голос через микрофоны AirPods 4</string>
+    <string name="setting_wake_title">Будить экран блокировки</string>
+    <string name="setting_wake_desc">Активировать экран Samsung S22 при вызове ассистента из кармана</string>
+    <string name="setting_delay_title">Задержка старта ассистента</string>
+    <string name="setting_delay_value">%1$d мс</string>
+    <string name="setting_delay_desc">Помогает One UI переключить микрофон Bluetooth до начала речи</string>
+
+    <!-- Samsung S22 Setup Screen -->
+    <string name="setup_header_title">Настройка Samsung S22 + AirPods 4</string>
+    <string name="setup_header_desc">Выполните шаги ниже, чтобы удержание ножки работало стабильно даже с выключенным экраном.</string>
+    <string name="step_bt_perm_title">1. Разрешения Bluetooth</string>
+    <string name="step_bt_perm_desc">Необходимо для обнаружения AirPods 4, чтения уровня заряда и перехвата сигналов HFP.</string>
+    <string name="step_notif_perm_title">2. Уведомления Android</string>
+    <string name="step_notif_perm_desc">Требуется для стабильной работы фонового моста подключённого устройства.</string>
+    <string name="step_device_pair_title">3. Выбор AirPods 4</string>
+    <string name="step_device_pair_desc">Подключите AirPods 4 в настройках Bluetooth Samsung и выберите их в PodVoice.</string>
+    <string name="step_default_assist_title">4. Ассистент по умолчанию (One UI)</string>
+    <string name="step_default_assist_desc">Откройте системные настройки цифрового помощника, чтобы выбрать Google/Gemini (или Bixby) и разрешить работу на экране блокировки.</string>
+    <string name="step_battery_title">5. Батарея: «Без ограничений»</string>
+    <string name="step_battery_desc">В свойствах приложения откройте «Батарея» → «Без ограничений», чтобы Samsung One UI не усыплял мост в фоне.</string>
+    <string name="step_anc_tip_title">Важно для AirPods 4 с ANC</string>
+    <string name="step_anc_tip_desc">В версии AirPods 4 без ANC удержание ножки сразу отправляет сигнал ассистента (HFP). В версии с ANC заводское удержание переключает шумоподавление — используйте кнопку «Применить к AirPods 4» во вкладке «Жесты», либо один раз назначьте удержание левого или правого наушника на Siri на любом iPhone/Mac (настройка сохраняется внутри чипа H2 наушников).</string>
+
+    <string name="btn_done">Готово</string>
+    <string name="btn_configure">Настроить</string>
+    <string name="btn_open_settings">Открыть</string>
+    <string name="btn_open_bluetooth">Bluetooth</string>
+    <string name="btn_voice_settings">Настройки ассистента</string>
+    <string name="btn_app_battery">Батарея приложения</string>
+
+    <!-- Diagnostics -->
+    <string name="diag_title">Монитор сигналов в реальном времени</string>
+    <string name="diag_empty">Событий пока нет. Подключите AirPods 4 или нажмите «Тест вызова».</string>
+    <string name="diag_copy">Копировать</string>
+    <string name="diag_clear">Очистить</string>
+    <string name="diag_copied">Журнал скопирован</string>
+
+    <!-- Device Picker Dialog -->
+    <string name="picker_title">Сопряжённые устройства Bluetooth</string>
+    <string name="picker_empty">Нет сопряжённых Bluetooth-устройств или не выдано разрешение Bluetooth.</string>
+    <string name="picker_auto_option">Автовыбор (любые AirPods)</string>
+    <string name="picker_airpods_badge">AirPods</string>
+    <string name="picker_connected_badge">Подключено</string>
+    <string name="picker_close">Закрыть</string>
+
+    <!-- Notification & Tile -->
+    <string name="notif_channel_name">Мост AirPods 4</string>
+    <string name="notif_channel_desc">Постоянный статус подключения и перехвата удержания ножки AirPods 4</string>
+    <string name="notif_title_connected">AirPods 4: %1$s</string>
+    <string name="notif_title_waiting">PodVoice ожидает AirPods 4</string>
+    <string name="notif_text_ready">Удерживайте ножку наушника для вызова ассистента</string>
+    <string name="notif_action_trigger">Вызвать ассистент</string>
+    <string name="notif_action_stop">Остановить</string>
+    <string name="tile_label">PodVoice</string>
+
+    <!-- Content Descriptions -->
+    <string name="cd_hero_airpods">Иллюстрация беспроводных наушников AirPods 4 с акустическими волнами</string>
+    <string name="cd_bluetooth_status">Статус Bluetooth соединения</string>
+    <string name="cd_test_trigger">Проверить вызов голосового ассистента</string>
+    <string name="cd_select_device">Выбрать Bluetooth наушники</string>
+    <string name="cd_copy_logs">Копировать журнал диагностики</string>
+    <string name="cd_clear_logs">Очистить журнал диагностики</string>
+</resources>

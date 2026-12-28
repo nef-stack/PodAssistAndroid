@@ -1,0 +1,6 @@
+{
+  "name": "PodVoice",
+  "description": "Вызов голосового ассистента на Samsung S22 длительным удержанием кнопки Apple AirPods 4, как с Siri на iPhone.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
