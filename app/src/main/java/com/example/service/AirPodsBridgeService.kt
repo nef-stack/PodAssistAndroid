@@ -55,6 +55,7 @@ class AirPodsBridgeService : Service() {
         private const val NOTIFICATION_CHANNEL_ID = "podvoice_airpods_bridge"
         private const val NOTIFICATION_ID = 4042
         private const val LONG_PRESS_THRESHOLD_MS = 520L
+        private const val SELF_SCO_IGNORE_WINDOW_MS = 2800L
 
         fun start(context: Context): Boolean {
             if (!BluetoothDeviceInspector.hasBluetoothConnectPermission(context)) {
@@ -95,12 +96,46 @@ class AirPodsBridgeService : Service() {
     @Volatile
     private var currentSettings: PodVoiceSettings = PodVoiceSettings()
 
+    private var headsetProxy: BluetoothHeadset? = null
     private var mediaSession: MediaSession? = null
     private var bleScanner: BluetoothLeScanner? = null
     private var isBleScanning = false
-    private var receiverRegistered = false
+    private var receiversRegistered = false
     private var headsetButtonDownAtMs = 0L
     private var headsetLongPressHandled = false
+
+    private val headsetProxyListener = object : BluetoothProfile.ServiceListener {
+        @SuppressLint("MissingPermission")
+        override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+            if (profile == BluetoothProfile.HEADSET && proxy is BluetoothHeadset) {
+                headsetProxy = proxy
+                val connected = try {
+                    proxy.connectedDevices.orEmpty()
+                } catch (_: SecurityException) {
+                    emptyList()
+                }
+                val match = connected.firstOrNull { matchesSelectedOrAirPods(it) } ?: connected.firstOrNull()
+                if (match != null) {
+                    val name = safeDeviceName(match)
+                    PodVoiceRuntimeBus.updateState {
+                        it.copy(
+                            hfpConnected = true,
+                            connectedDeviceName = name,
+                            connectedDeviceAddress = match.address,
+                        )
+                    }
+                    PodVoiceRuntimeBus.log("HFP", "Активный профиль HFP обнаружен: $name", EventSeverity.SUCCESS)
+                    updateOngoingNotification()
+                }
+            }
+        }
+
+        override fun onServiceDisconnected(profile: Int) {
+            if (profile == BluetoothProfile.HEADSET) {
+                headsetProxy = null
+            }
+        }
+    }
 
     private val bluetoothEventReceiver = object : BroadcastReceiver() {
         @SuppressLint("MissingPermission")
@@ -171,18 +206,26 @@ class AirPodsBridgeService : Service() {
 
                 BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED -> {
                     val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothHeadset.STATE_AUDIO_DISCONNECTED)
-                    val scoConnectingOrConnected = state == BluetoothHeadset.STATE_AUDIO_CONNECTING ||
+                    val scoActive = state == BluetoothHeadset.STATE_AUDIO_CONNECTING ||
                         state == BluetoothHeadset.STATE_AUDIO_CONNECTED
-                    PodVoiceRuntimeBus.updateState { it.copy(scoAudioActive = scoConnectingOrConnected) }
+                    PodVoiceRuntimeBus.updateState { it.copy(scoAudioActive = scoActive) }
+
+                    val stateLabel = when (state) {
+                        BluetoothHeadset.STATE_AUDIO_CONNECTING -> "CONNECTING"
+                        BluetoothHeadset.STATE_AUDIO_CONNECTED -> "CONNECTED"
+                        else -> "DISCONNECTED"
+                    }
+                    PodVoiceRuntimeBus.log("HFP-SCO", "Состояние SCO (${safeDeviceName(device)}): $stateLabel", EventSeverity.INFO)
 
                     if (state == BluetoothHeadset.STATE_AUDIO_CONNECTED &&
                         currentSettings.scoMonitorEnabled &&
                         matchesSelectedOrAirPods(device) &&
-                        !isPhoneCallActive()
+                        !isPhoneCallActive() &&
+                        !isRecentSelfScoRequest()
                     ) {
                         PodVoiceRuntimeBus.log(
                             "HFP-SCO",
-                            "Обнаружен голосовой запрос SCO от ${safeDeviceName(device)}",
+                            "Обнаружен голосовой запрос от ${safeDeviceName(device)}",
                             EventSeverity.TRIGGER,
                         )
                         serviceScope.launch {
@@ -195,10 +238,26 @@ class AirPodsBridgeService : Service() {
                     }
                 }
 
-                BluetoothHeadset.ACTION_VENDOR_SPECIFIC_HEADSET_EVENT -> {
-                    val cmd = intent.getStringExtra(BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_CMD)
-                    if (!cmd.isNullOrBlank()) {
-                        PodVoiceRuntimeBus.log("APPLE-AT", "Команда гарнитуры: $cmd", EventSeverity.INFO)
+                AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED -> {
+                    val scoState = intent.getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, AudioManager.SCO_AUDIO_STATE_DISCONNECTED)
+                    if (scoState == AudioManager.SCO_AUDIO_STATE_CONNECTED &&
+                        currentSettings.scoMonitorEnabled &&
+                        PodVoiceRuntimeBus.runtimeState.value.connectedDeviceName != null &&
+                        !isPhoneCallActive() &&
+                        !isRecentSelfScoRequest()
+                    ) {
+                        PodVoiceRuntimeBus.log(
+                            "SCO",
+                            "Системный SCO-канал открыт наушниками",
+                            EventSeverity.TRIGGER,
+                        )
+                        serviceScope.launch {
+                            AssistantLauncher.triggerAssistant(
+                                context = applicationContext,
+                                settings = currentSettings,
+                                source = "Samsung Bluetooth SCO",
+                            )
+                        }
                     }
                 }
 
@@ -221,6 +280,17 @@ class AirPodsBridgeService : Service() {
         }
     }
 
+    // Separate receiver/filter ONLY for Apple Vendor-Specific AT commands (category .76)
+    private val appleVendorReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != BluetoothHeadset.ACTION_VENDOR_SPECIFIC_HEADSET_EVENT) return
+            val cmd = intent.getStringExtra(BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_CMD)
+            if (!cmd.isNullOrBlank()) {
+                PodVoiceRuntimeBus.log("APPLE-AT", "Команда гарнитуры: $cmd", EventSeverity.INFO)
+            }
+        }
+    }
+
     private val bleScanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val mfgData = result.scanRecord?.getManufacturerSpecificData(AppleBleParser.APPLE_COMPANY_ID)
@@ -239,7 +309,7 @@ class AirPodsBridgeService : Service() {
         serviceScope.launch {
             settingsRepository.settingsFlow.collectLatest { settings ->
                 currentSettings = settings
-                syncMediaSession(settings.mediaButtonFallbackEnabled)
+                syncMediaSession(settings.mediaButtonFallbackEnabled || settings.triplePressTriggerEnabled)
                 refreshConnectedDevices()
                 updateOngoingNotification()
             }
@@ -295,10 +365,11 @@ class AirPodsBridgeService : Service() {
             return START_NOT_STICKY
         }
 
-        registerBluetoothReceiver()
+        registerBluetoothReceivers()
+        attachHeadsetProxy()
         refreshConnectedDevices()
         startBleTelemetryScan()
-        syncMediaSession(currentSettings.mediaButtonFallbackEnabled)
+        syncMediaSession(currentSettings.mediaButtonFallbackEnabled || currentSettings.triplePressTriggerEnabled)
 
         PodVoiceRuntimeBus.updateState {
             it.copy(
@@ -313,7 +384,8 @@ class AirPodsBridgeService : Service() {
     override fun onDestroy() {
         stopBleTelemetryScan()
         releaseMediaSession()
-        unregisterBluetoothReceiver()
+        detachHeadsetProxy()
+        unregisterBluetoothReceivers()
         PodVoiceRuntimeBus.updateState { it.copy(serviceRunning = false) }
         PodVoiceRuntimeBus.log("SERVICE", "Фоновый мост PodVoice остановлен", EventSeverity.INFO)
         serviceScope.cancel()
@@ -322,34 +394,73 @@ class AirPodsBridgeService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun registerBluetoothReceiver() {
-        if (receiverRegistered) return
-        val filter = IntentFilter().apply {
+    private fun attachHeadsetProxy() {
+        if (headsetProxy != null) return
+        val adapter = BluetoothDeviceInspector.getAdapter(this) ?: return
+        try {
+            adapter.getProfileProxy(this, headsetProxyListener, BluetoothProfile.HEADSET)
+        } catch (_: Exception) {
+            // ignore
+        }
+    }
+
+    private fun detachHeadsetProxy() {
+        val proxy = headsetProxy ?: return
+        try {
+            BluetoothDeviceInspector.getAdapter(this)?.closeProfileProxy(BluetoothProfile.HEADSET, proxy)
+        } catch (_: Exception) {
+            // ignore
+        }
+        headsetProxy = null
+    }
+
+    private fun registerBluetoothReceivers() {
+        if (receiversRegistered) return
+
+        // Filter 1: Standard Bluetooth & SCO broadcasts (MUST NOT have a vendor category!)
+        val standardFilter = IntentFilter().apply {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
             addAction(BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED)
-            addAction(BluetoothHeadset.ACTION_VENDOR_SPECIFIC_HEADSET_EVENT)
             addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
-            addCategory(BluetoothHeadset.VENDOR_SPECIFIC_HEADSET_EVENT_COMPANY_ID_CATEGORY + ".76")
+            addAction(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
         }
         ContextCompat.registerReceiver(
             this,
             bluetoothEventReceiver,
-            filter,
+            standardFilter,
             ContextCompat.RECEIVER_EXPORTED,
         )
-        receiverRegistered = true
+
+        // Filter 2: Apple Vendor-Specific Headset AT Events (Company ID 76 / 0x004C)
+        val appleVendorFilter = IntentFilter().apply {
+            addAction(BluetoothHeadset.ACTION_VENDOR_SPECIFIC_HEADSET_EVENT)
+            addCategory(BluetoothHeadset.VENDOR_SPECIFIC_HEADSET_EVENT_COMPANY_ID_CATEGORY + ".76")
+        }
+        ContextCompat.registerReceiver(
+            this,
+            appleVendorReceiver,
+            appleVendorFilter,
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+
+        receiversRegistered = true
     }
 
-    private fun unregisterBluetoothReceiver() {
-        if (!receiverRegistered) return
+    private fun unregisterBluetoothReceivers() {
+        if (!receiversRegistered) return
         try {
             unregisterReceiver(bluetoothEventReceiver)
         } catch (_: IllegalArgumentException) {
             // already unregistered
         }
-        receiverRegistered = false
+        try {
+            unregisterReceiver(appleVendorReceiver)
+        } catch (_: IllegalArgumentException) {
+            // already unregistered
+        }
+        receiversRegistered = false
     }
 
     private fun syncMediaSession(enabled: Boolean) {
@@ -373,7 +484,12 @@ class AirPodsBridgeService : Service() {
                 }
             })
             val playbackState = PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY)
+                .setActions(
+                    PlaybackState.ACTION_PLAY_PAUSE or
+                        PlaybackState.ACTION_PLAY or
+                        PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                        PlaybackState.ACTION_SKIP_TO_NEXT
+                )
                 .setState(PlaybackState.STATE_PAUSED, 0L, 1f)
                 .build()
             setPlaybackState(playbackState)
@@ -383,6 +499,14 @@ class AirPodsBridgeService : Service() {
     }
 
     private fun handleHeadsetKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            PodVoiceRuntimeBus.log(
+                "KEY",
+                "Нажатие гарнитуры: ${KeyEvent.keyCodeToString(event.keyCode)}",
+                EventSeverity.INFO,
+            )
+        }
+
         when (event.keyCode) {
             KeyEvent.KEYCODE_VOICE_ASSIST,
             KeyEvent.KEYCODE_ASSIST -> {
@@ -398,7 +522,21 @@ class AirPodsBridgeService : Service() {
                 }
             }
 
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                if (currentSettings.triplePressTriggerEnabled && event.action == KeyEvent.ACTION_DOWN) {
+                    serviceScope.launch {
+                        AssistantLauncher.triggerAssistant(
+                            context = applicationContext,
+                            settings = currentSettings,
+                            source = "Тройное нажатие ножки AirPods 4",
+                        )
+                    }
+                    return true
+                }
+            }
+
             KeyEvent.KEYCODE_HEADSETHOOK -> {
+                if (!currentSettings.mediaButtonFallbackEnabled) return false
                 when (event.action) {
                     KeyEvent.ACTION_DOWN -> {
                         if (event.repeatCount == 0) {
@@ -525,6 +663,11 @@ class AirPodsBridgeService : Service() {
         } catch (_: SecurityException) {
             device.address
         }
+    }
+
+    private fun isRecentSelfScoRequest(): Boolean {
+        val delta = System.currentTimeMillis() - AssistantLauncher.lastSelfScoRequestAtMs
+        return delta in 0..SELF_SCO_IGNORE_WINDOW_MS
     }
 
     private fun isPhoneCallActive(): Boolean {

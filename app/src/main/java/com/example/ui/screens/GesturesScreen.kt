@@ -62,6 +62,7 @@ fun GesturesScreen(
     onSelectAssistant: (TargetAssistantType, String, String) -> Unit,
     onToggleScoMonitor: (Boolean) -> Unit,
     onToggleMediaFallback: (Boolean) -> Unit,
+    onToggleTriplePress: (Boolean) -> Unit,
     onToggleChime: (Boolean) -> Unit,
     onToggleHaptic: (Boolean) -> Unit,
     onToggleRouteSco: (Boolean) -> Unit,
@@ -200,6 +201,17 @@ fun GesturesScreen(
                         checked = settings.mediaButtonFallbackEnabled,
                         onCheckedChange = onToggleMediaFallback,
                         testTag = "toggle_media_fallback",
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    SettingToggleRow(
+                        icon = Icons.Rounded.HeadsetMic,
+                        title = stringResource(R.string.mode_triple_press_title),
+                        description = stringResource(R.string.mode_triple_press_desc),
+                        checked = settings.triplePressTriggerEnabled,
+                        onCheckedChange = onToggleTriplePress,
+                        testTag = "toggle_triple_press",
                     )
                 }
             }

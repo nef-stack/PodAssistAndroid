@@ -38,6 +38,10 @@ object AssistantLauncher {
     @Volatile
     private var lastLaunchedAtMs = 0L
 
+    @Volatile
+    var lastSelfScoRequestAtMs: Long = 0L
+        private set
+
     fun discoverInstalledAssistants(context: Context): List<DiscoveredAssistant> {
         val pm = context.packageManager
         val ownPackage = context.packageName
@@ -226,6 +230,7 @@ object AssistantLauncher {
 
     private fun routeAudioToBluetoothSco(context: Context) {
         val audioManager = context.getSystemService(AudioManager::class.java) ?: return
+        lastSelfScoRequestAtMs = System.currentTimeMillis()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val btDevice = audioManager.availableCommunicationDevices.firstOrNull { device ->

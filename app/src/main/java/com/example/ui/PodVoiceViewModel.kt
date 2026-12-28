@@ -163,6 +163,10 @@ class PodVoiceViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { settingsRepo.setMediaButtonFallbackEnabled(enabled) }
     }
 
+    fun setTriplePressTriggerEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setTriplePressTriggerEnabled(enabled) }
+    }
+
     fun setActivationChimeEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepo.setActivationChimeEnabled(enabled) }
     }

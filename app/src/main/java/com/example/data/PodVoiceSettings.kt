@@ -46,6 +46,7 @@ data class PodVoiceSettings(
     val customAssistantLabel: String = "",
     val scoMonitorEnabled: Boolean = true,
     val mediaButtonFallbackEnabled: Boolean = true,
+    val triplePressTriggerEnabled: Boolean = false,
     val activationChimeEnabled: Boolean = true,
     val hapticFeedbackEnabled: Boolean = true,
     val routeBluetoothScoMic: Boolean = true,
@@ -66,6 +67,7 @@ class SettingsRepository(private val context: Context) {
         val CUSTOM_ASSISTANT_LABEL = stringPreferencesKey("custom_assistant_label")
         val SCO_MONITOR_ENABLED = booleanPreferencesKey("sco_monitor_enabled")
         val MEDIA_BUTTON_FALLBACK = booleanPreferencesKey("media_button_fallback")
+        val TRIPLE_PRESS_TRIGGER = booleanPreferencesKey("triple_press_trigger")
         val ACTIVATION_CHIME = booleanPreferencesKey("activation_chime")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
         val ROUTE_BT_SCO = booleanPreferencesKey("route_bt_sco")
@@ -85,6 +87,7 @@ class SettingsRepository(private val context: Context) {
             customAssistantLabel = prefs[Keys.CUSTOM_ASSISTANT_LABEL] ?: "",
             scoMonitorEnabled = prefs[Keys.SCO_MONITOR_ENABLED] ?: true,
             mediaButtonFallbackEnabled = prefs[Keys.MEDIA_BUTTON_FALLBACK] ?: true,
+            triplePressTriggerEnabled = prefs[Keys.TRIPLE_PRESS_TRIGGER] ?: false,
             activationChimeEnabled = prefs[Keys.ACTIVATION_CHIME] ?: true,
             hapticFeedbackEnabled = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
             routeBluetoothScoMic = prefs[Keys.ROUTE_BT_SCO] ?: true,
@@ -126,6 +129,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setMediaButtonFallbackEnabled(enabled: Boolean) {
         context.podVoiceDataStore.edit { it[Keys.MEDIA_BUTTON_FALLBACK] = enabled }
+    }
+
+    suspend fun setTriplePressTriggerEnabled(enabled: Boolean) {
+        context.podVoiceDataStore.edit { it[Keys.TRIPLE_PRESS_TRIGGER] = enabled }
     }
 
     suspend fun setActivationChimeEnabled(enabled: Boolean) {

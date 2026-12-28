@@ -62,7 +62,9 @@
     <string name="mode_sco_monitor_title">Монитор канала Bluetooth HFP/SCO</string>
     <string name="mode_sco_monitor_desc">Отслеживает активацию голосового аудиоканала AirPods в фоне, включая заблокированный экран на Samsung S22.</string>
     <string name="mode_media_fallback_title">Резервный перехват медиа-кнопки</string>
-    <string name="mode_media_fallback_desc">Запускает ассистент при длительном удержании или тройном нажатии кнопки гарнитуры (полезно для AirPods 4 с ANC).</string>
+    <string name="mode_media_fallback_desc">Запускает ассистент при длительном нажатии кнопки гарнитуры (HEADSETHOOK / VOICE_ASSIST).</string>
+    <string name="mode_triple_press_title">Тройное нажатие → Ассистент</string>
+    <string name="mode_triple_press_desc">Для AirPods 4 с ANC: вызывает ассистент при 3 нажатиях на ножку (перехватывает переключение назад), если удержание занято шумоподавлением.</string>
 
     <string name="section_aap_title">Настройка ножки AirPods 4 (AAP)</string>
     <string name="section_aap_desc">Для AirPods 4 с шумоподавлением (ANC) удержание по умолчанию переключает режимы шума. Можно отправить команду Apple Accessory Protocol на подключённые AirPods, чтобы назначить удержание на голосовой ассистент.</string>

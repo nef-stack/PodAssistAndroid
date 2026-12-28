@@ -248,6 +248,7 @@ fun PodVoiceApp(viewModel: PodVoiceViewModel = viewModel()) {
                             onSelectAssistant = viewModel::selectAssistant,
                             onToggleScoMonitor = viewModel::setScoMonitorEnabled,
                             onToggleMediaFallback = viewModel::setMediaButtonFallbackEnabled,
+                            onToggleTriplePress = viewModel::setTriplePressTriggerEnabled,
                             onToggleChime = viewModel::setActivationChimeEnabled,
                             onToggleHaptic = viewModel::setHapticFeedbackEnabled,
                             onToggleRouteSco = viewModel::setRouteBluetoothScoMic,
