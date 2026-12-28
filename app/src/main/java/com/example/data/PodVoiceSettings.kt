@@ -37,6 +37,7 @@ data class PodVoiceSettings(
     val customAssistantLabel: String = "",
     val scoMonitorEnabled: Boolean = true,
     val triplePressTriggerEnabled: Boolean = true,
+    val interceptDuringMusicEnabled: Boolean = true,
     val activationChimeEnabled: Boolean = true,
     val hapticFeedbackEnabled: Boolean = true,
     val routeBluetoothScoMic: Boolean = false,
@@ -55,6 +56,7 @@ class SettingsRepository(private val context: Context) {
         val CUSTOM_ASSISTANT_LABEL = stringPreferencesKey("custom_assistant_label")
         val SCO_MONITOR_ENABLED = booleanPreferencesKey("sco_monitor_enabled")
         val TRIPLE_PRESS_TRIGGER = booleanPreferencesKey("triple_press_trigger")
+        val INTERCEPT_DURING_MUSIC = booleanPreferencesKey("intercept_during_music")
         val ACTIVATION_CHIME = booleanPreferencesKey("activation_chime")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
         val ROUTE_BT_SCO = booleanPreferencesKey("force_bt_sco_v2")
@@ -72,6 +74,7 @@ class SettingsRepository(private val context: Context) {
             customAssistantLabel = prefs[Keys.CUSTOM_ASSISTANT_LABEL] ?: "",
             scoMonitorEnabled = prefs[Keys.SCO_MONITOR_ENABLED] ?: true,
             triplePressTriggerEnabled = prefs[Keys.TRIPLE_PRESS_TRIGGER] ?: true,
+            interceptDuringMusicEnabled = prefs[Keys.INTERCEPT_DURING_MUSIC] ?: true,
             activationChimeEnabled = prefs[Keys.ACTIVATION_CHIME] ?: true,
             hapticFeedbackEnabled = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
             routeBluetoothScoMic = prefs[Keys.ROUTE_BT_SCO] ?: false,
@@ -111,6 +114,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setTriplePressTriggerEnabled(enabled: Boolean) {
         context.podVoiceDataStore.edit { it[Keys.TRIPLE_PRESS_TRIGGER] = enabled }
+    }
+
+    suspend fun setInterceptDuringMusicEnabled(enabled: Boolean) {
+        context.podVoiceDataStore.edit { it[Keys.INTERCEPT_DURING_MUSIC] = enabled }
     }
 
     suspend fun setActivationChimeEnabled(enabled: Boolean) {

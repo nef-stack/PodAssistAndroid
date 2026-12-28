@@ -113,11 +113,14 @@ class AirPodsBridgeService : Service() {
     private var receiversRegistered = false
     private var playbackCallbackRegistered = false
     private var claimPriorityJob: Job? = null
+    private var forwardRestoreJob: Job? = null
     @Volatile
     private var isPlayingSilentClaim = false
     @Volatile
+    private var isForwardingMediaKey = false
+    @Volatile
     private var lastSilentClaimAtMs = 0L
-    private var lastClaimedPlayerPkg: String? = null
+    private var lastLoggedProxyActiveAtMs = 0L
     private var lastLoggedBleModelHex: String? = null
     private var lastBleRssi = Int.MIN_VALUE
     private var lastBleTimestampMs = 0L
@@ -126,18 +129,16 @@ class AirPodsBridgeService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             object : AudioManager.AudioPlaybackCallback() {
                 override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
-                    if (!currentSettings.triplePressTriggerEnabled) return
-                    if (isPlayingSilentClaim) return
+                    if (!currentSettings.triplePressTriggerEnabled || !currentSettings.interceptDuringMusicEnabled) return
+                    if (isPlayingSilentClaim || isForwardingMediaKey) return
                     val now = System.currentTimeMillis()
                     if (now - lastSilentClaimAtMs < 2400L) return
-                    // Don't interrupt immediately right after launching Gemini or playing our chime
                     if (now - AssistantLauncher.lastAssistantLaunchAtMs < 3500L) return
-                    if (!MediaSessionProxy.isNotificationListenerEnabled(this@AirPodsBridgeService)) return
 
                     val hasMediaUsage = configs.any { cfg ->
                         cfg.audioAttributes.usage == AudioAttributes.USAGE_MEDIA
                     }
-                    if (hasMediaUsage && MediaSessionProxy.hasActiveThirdPartyPlayback(this@AirPodsBridgeService)) {
+                    if (hasMediaUsage && isThirdPartyMusicPlaying()) {
                         scheduleMediaButtonPriorityClaim()
                     }
                 }
@@ -465,8 +466,8 @@ class AirPodsBridgeService : Service() {
         startBleTelemetryScan()
         syncMediaSession(currentSettings.triplePressTriggerEnabled)
         if (currentSettings.triplePressTriggerEnabled &&
-            MediaSessionProxy.isNotificationListenerEnabled(this) &&
-            MediaSessionProxy.hasActiveThirdPartyPlayback(this)
+            currentSettings.interceptDuringMusicEnabled &&
+            isThirdPartyMusicPlaying()
         ) {
             scheduleMediaButtonPriorityClaim()
         }
@@ -483,6 +484,7 @@ class AirPodsBridgeService : Service() {
 
     override fun onDestroy() {
         claimPriorityJob?.cancel()
+        forwardRestoreJob?.cancel()
         unregisterPlaybackObserver()
         stopBleTelemetryScan()
         releaseMediaSession()
@@ -590,21 +592,26 @@ class AirPodsBridgeService : Service() {
         playbackCallbackRegistered = false
     }
 
+    private fun isThirdPartyMusicPlaying(): Boolean {
+        val am = getSystemService(AudioManager::class.java) ?: return false
+        return am.isMusicActive
+    }
+
     /**
      * When another player (Spotify, YouTube Music, Yandex Music, etc.) starts playing, Android's
      * MediaSessionStack routes Bluetooth AVRCP keys to that player. Emitting a 120ms silent PCM
      * pulse WITHOUT requesting AudioFocus moves PodVoice to the top of the media button stack
      * while music continues uninterrupted — then Play/Pause & Next are forwarded transparently via
-     * MediaSessionProxy and Triple-Press (PREVIOUS) summons Gemini instead of rewinding the track.
+     * AudioManager.dispatchMediaKeyEvent (zero special permissions!) and Triple-Press (PREVIOUS)
+     * summons Gemini instead of rewinding the track.
      */
-    private fun scheduleMediaButtonPriorityClaim() {
+    private fun scheduleMediaButtonPriorityClaim(initialDelayMs: Long = 450L) {
         claimPriorityJob?.cancel()
         claimPriorityJob = serviceScope.launch {
-            delay(450L)
-            if (!currentSettings.triplePressTriggerEnabled) return@launch
-            if (!MediaSessionProxy.isNotificationListenerEnabled(this@AirPodsBridgeService)) return@launch
-            val activePlayer = MediaSessionProxy.findActiveThirdPartyPlayer(this@AirPodsBridgeService)
-                ?: return@launch
+            delay(initialDelayMs)
+            if (!currentSettings.triplePressTriggerEnabled || !currentSettings.interceptDuringMusicEnabled) return@launch
+            if (isForwardingMediaKey) return@launch
+            if (!isThirdPartyMusicPlaying()) return@launch
 
             syncMediaSession(true)
             setMediaSessionPlaybackState(PlaybackState.STATE_PLAYING)
@@ -619,13 +626,54 @@ class AirPodsBridgeService : Service() {
                 isPlayingSilentClaim = false
             }
 
-            if (lastClaimedPlayerPkg != activePlayer.packageName) {
-                lastClaimedPlayerPkg = activePlayer.packageName
+            val now = System.currentTimeMillis()
+            if (now - lastLoggedProxyActiveAtMs > 15_000L) {
+                lastLoggedProxyActiveAtMs = now
                 PodVoiceRuntimeBus.log(
                     "MEDIA-PROXY",
-                    "Перехват тройного нажатия активен поверх плеера: ${activePlayer.packageName}",
+                    "Перехват тройного нажатия активен поверх воспроизведения музыки",
                     EventSeverity.SUCCESS,
                 )
+            }
+        }
+    }
+
+    /**
+     * Temporarily steps PodVoice's MediaSession aside so Play/Pause and Next Track events
+     * pass directly to the underlying music player via AudioManager.dispatchMediaKeyEvent,
+     * then re-claims top priority for Triple-Press once the player processes the key.
+     */
+    private fun forwardMediaKeyToUnderlyingPlayer(keyCode: Int) {
+        val am = getSystemService(AudioManager::class.java) ?: return
+        isForwardingMediaKey = true
+        claimPriorityJob?.cancel()
+        forwardRestoreJob?.cancel()
+
+        mediaSession?.isActive = false
+
+        val eventTime = android.os.SystemClock.uptimeMillis()
+        try {
+            am.dispatchMediaKeyEvent(KeyEvent(eventTime, eventTime, KeyEvent.ACTION_DOWN, keyCode, 0))
+            am.dispatchMediaKeyEvent(KeyEvent(eventTime, eventTime, KeyEvent.ACTION_UP, keyCode, 0))
+            PodVoiceRuntimeBus.log(
+                "MEDIA-PROXY",
+                "Передано в плеер: ${KeyEvent.keyCodeToString(keyCode)}",
+                EventSeverity.INFO,
+            )
+        } catch (_: Exception) {
+            // ignore
+        }
+
+        forwardRestoreJob = serviceScope.launch {
+            delay(380L)
+            isForwardingMediaKey = false
+            if (currentSettings.triplePressTriggerEnabled) {
+                syncMediaSession(true)
+                if (currentSettings.interceptDuringMusicEnabled && isThirdPartyMusicPlaying()) {
+                    scheduleMediaButtonPriorityClaim(initialDelayMs = 250L)
+                } else {
+                    setMediaSessionPlaybackState(PlaybackState.STATE_PAUSED)
+                }
             }
         }
     }
@@ -708,6 +756,8 @@ class AirPodsBridgeService : Service() {
     }
 
     private fun handleHeadsetKeyEvent(event: KeyEvent): Boolean {
+        if (isForwardingMediaKey) return false
+
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             PodVoiceRuntimeBus.log(
                 "KEY",
@@ -748,37 +798,13 @@ class AirPodsBridgeService : Service() {
                 }
             }
 
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                if (MediaSessionProxy.isNotificationListenerEnabled(this)) {
-                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                        MediaSessionProxy.forwardPlayPause(this)
-                    }
-                    return true
-                }
-            }
-
-            KeyEvent.KEYCODE_MEDIA_PLAY -> {
-                if (MediaSessionProxy.isNotificationListenerEnabled(this)) {
-                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                        MediaSessionProxy.forwardPlay(this)
-                    }
-                    return true
-                }
-            }
-
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                if (MediaSessionProxy.isNotificationListenerEnabled(this)) {
-                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                        MediaSessionProxy.forwardPause(this)
-                    }
-                    return true
-                }
-            }
-
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY,
+            KeyEvent.KEYCODE_MEDIA_PAUSE,
             KeyEvent.KEYCODE_MEDIA_NEXT -> {
-                if (MediaSessionProxy.isNotificationListenerEnabled(this)) {
+                if (currentSettings.interceptDuringMusicEnabled) {
                     if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                        MediaSessionProxy.forwardNext(this)
+                        forwardMediaKeyToUnderlyingPlayer(event.keyCode)
                     }
                     return true
                 }

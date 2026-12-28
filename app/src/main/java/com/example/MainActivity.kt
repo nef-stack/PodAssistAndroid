@@ -252,7 +252,6 @@ fun PodVoiceApp(viewModel: PodVoiceViewModel = viewModel()) {
                             },
                             onRequestPermissions = requestRuntimePermissions,
                             onLinkCompanion = requestCompanionLink,
-                            onOpenNotificationAccess = viewModel::openNotificationListenerSettings,
                             onNavigateToGestures = { currentTab = PodVoiceTab.GESTURES },
                             onNavigateToSetup = { currentTab = PodVoiceTab.SETUP },
                             modifier = contentModifier,
@@ -263,6 +262,7 @@ fun PodVoiceApp(viewModel: PodVoiceViewModel = viewModel()) {
                             onSelectAssistant = viewModel::selectAssistant,
                             onToggleScoMonitor = viewModel::setScoMonitorEnabled,
                             onToggleTriplePress = viewModel::setTriplePressTriggerEnabled,
+                            onToggleInterceptDuringMusic = viewModel::setInterceptDuringMusicEnabled,
                             onToggleChime = viewModel::setActivationChimeEnabled,
                             onToggleHaptic = viewModel::setHapticFeedbackEnabled,
                             onToggleRouteSco = viewModel::setRouteBluetoothScoMic,
@@ -280,7 +280,6 @@ fun PodVoiceApp(viewModel: PodVoiceViewModel = viewModel()) {
                                 showDevicePicker = true
                             },
                             onLinkCompanion = requestCompanionLink,
-                            onOpenNotificationAccess = viewModel::openNotificationListenerSettings,
                             onOpenVoiceSettings = viewModel::openVoiceAssistantSettings,
                             onOpenBatterySettings = viewModel::openAppDetailsForBattery,
                             onCopyLogs = copyLogsToClipboard,

@@ -20,7 +20,6 @@ import com.example.data.PodVoiceSettings
 import com.example.data.SettingsRepository
 import com.example.data.TargetAssistantType
 import com.example.service.AirPodsBridgeService
-import com.example.service.MediaSessionProxy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -40,7 +39,6 @@ data class SystemEnvironmentState(
     val hasBluetoothScan: Boolean = false,
     val hasNotificationPermission: Boolean = false,
     val hasCompanionAssociation: Boolean = false,
-    val hasNotificationListenerAccess: Boolean = false,
     val isBluetoothEnabled: Boolean = false,
     val pairedDevices: List<PairedAudioDevice> = emptyList(),
     val discoveredAssistants: List<DiscoveredAssistant> = emptyList(),
@@ -87,7 +85,6 @@ class PodVoiceViewModel(application: Application) : AndroidViewModel(application
         val btScan = BluetoothDeviceInspector.hasBluetoothScanPermission(appContext)
         val notif = BluetoothDeviceInspector.hasNotificationPermission(appContext)
         val companionOk = CompanionBridgeHelper.hasActiveAssociation(appContext)
-        val notifListenerOk = MediaSessionProxy.isNotificationListenerEnabled(appContext)
         val btEnabled = BluetoothDeviceInspector.isBluetoothEnabled(appContext)
         val paired = if (btConnect) BluetoothDeviceInspector.getPairedAudioDevices(appContext) else emptyList()
         val assistants = AssistantLauncher.discoverInstalledAssistants(appContext)
@@ -98,7 +95,6 @@ class PodVoiceViewModel(application: Application) : AndroidViewModel(application
                 hasBluetoothScan = btScan,
                 hasNotificationPermission = notif,
                 hasCompanionAssociation = companionOk,
-                hasNotificationListenerAccess = notifListenerOk,
                 isBluetoothEnabled = btEnabled,
                 pairedDevices = paired,
                 discoveredAssistants = assistants,
@@ -172,6 +168,10 @@ class PodVoiceViewModel(application: Application) : AndroidViewModel(application
 
     fun setTriplePressTriggerEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepo.setTriplePressTriggerEnabled(enabled) }
+    }
+
+    fun setInterceptDuringMusicEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setInterceptDuringMusicEnabled(enabled) }
     }
 
     fun setActivationChimeEnabled(enabled: Boolean) {
@@ -252,10 +252,6 @@ class PodVoiceViewModel(application: Application) : AndroidViewModel(application
         if (!launchSettingsIntent(primary)) {
             launchSettingsIntent(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
         }
-    }
-
-    fun openNotificationListenerSettings() {
-        MediaSessionProxy.openNotificationListenerSettings(appContext)
     }
 
     fun openAppDetailsForBattery() {

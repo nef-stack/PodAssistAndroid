@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.HeadsetMic
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.SettingsVoice
@@ -53,6 +54,7 @@ fun GesturesScreen(
     onSelectAssistant: (TargetAssistantType, String, String) -> Unit,
     onToggleScoMonitor: (Boolean) -> Unit,
     onToggleTriplePress: (Boolean) -> Unit,
+    onToggleInterceptDuringMusic: (Boolean) -> Unit,
     onToggleChime: (Boolean) -> Unit,
     onToggleHaptic: (Boolean) -> Unit,
     onToggleRouteSco: (Boolean) -> Unit,
@@ -148,6 +150,17 @@ fun GesturesScreen(
                         checked = settings.triplePressTriggerEnabled,
                         onCheckedChange = onToggleTriplePress,
                         testTag = "toggle_triple_press",
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    SettingToggleRow(
+                        icon = Icons.Rounded.MusicNote,
+                        title = stringResource(R.string.mode_intercept_music_title),
+                        description = stringResource(R.string.mode_intercept_music_desc),
+                        checked = settings.interceptDuringMusicEnabled,
+                        onCheckedChange = onToggleInterceptDuringMusic,
+                        testTag = "toggle_intercept_during_music",
                     )
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

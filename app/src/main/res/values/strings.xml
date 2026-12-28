@@ -64,6 +64,8 @@
     <string name="mode_sco_monitor_desc">Отслеживает активацию голосового аудиоканала AirPods в фоне, включая заблокированный экран на Samsung S22.</string>
     <string name="mode_triple_press_title">Тройное нажатие → Ассистент</string>
     <string name="mode_triple_press_desc">Вызывает голосовой ассистент при 3 нажатиях на ножку AirPods 4 (перехватывает переключение назад).</string>
+    <string name="mode_intercept_music_title">Перехват во время музыки</string>
+    <string name="mode_intercept_music_desc">Удерживает приоритет тройного нажатия поверх плеера (без остановки музыки), пробрасывая паузу и следующий трек в плеер.</string>
 
     <string name="section_siri_feel">Отклик и поведение</string>
     <string name="setting_chime_title">Звуковой сигнал активации</string>
@@ -90,9 +92,6 @@
     <string name="step_companion_title">Разрешить запуск из фона (Companion)</string>
     <string name="step_companion_desc">Android на Samsung S22 блокирует открытие ассистента из фоновой службы (вибрация есть, а окно не открывается). Привяжите AirPods через системный диалог Android — это официально разрешит мгновенный запуск ассистента даже с выключенным экраном.</string>
     <string name="btn_link_companion">Привязать</string>
-    <string name="step_media_proxy_title">Перехват во время музыки</string>
-    <string name="step_media_proxy_desc">Когда играет музыка, Android отдаёт тройное нажатие плееру (перемотка назад). Выдайте PodVoice доступ к уведомлениям, чтобы перехватывать тройное нажатие для Gemini, сохраняя паузу и переключение вперёд.</string>
-    <string name="btn_enable">Включить</string>
     <string name="step_default_assist_title">4. Ассистент по умолчанию (One UI)</string>
     <string name="step_default_assist_desc">Откройте системные настройки цифрового помощника, чтобы выбрать Google/Gemini (или Bixby) и разрешить работу на экране блокировки.</string>
     <string name="step_battery_title">5. Батарея: «Без ограничений»</string>
