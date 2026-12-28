@@ -52,6 +52,7 @@ fun SetupDiagnosticsScreen(
     uiState: PodVoiceUiState,
     onRequestPermissions: () -> Unit,
     onOpenDevicePicker: () -> Unit,
+    onLinkCompanion: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onCopyLogs: () -> Unit,
@@ -123,6 +124,23 @@ fun SetupDiagnosticsScreen(
                 actionLabel = stringResource(R.string.action_select_device),
                 onAction = onOpenDevicePicker,
                 testTag = "setup_step_select_airpods",
+            )
+        }
+
+        // Step 3b: CompanionDeviceManager background-launch association
+        item {
+            SetupStepCard(
+                icon = Icons.Rounded.Bluetooth,
+                title = stringResource(R.string.step_companion_title),
+                description = stringResource(R.string.step_companion_desc),
+                completed = env.hasCompanionAssociation,
+                actionLabel = if (env.hasCompanionAssociation) {
+                    stringResource(R.string.btn_done)
+                } else {
+                    stringResource(R.string.btn_link_companion)
+                },
+                onAction = onLinkCompanion,
+                testTag = "setup_step_companion",
             )
         }
 

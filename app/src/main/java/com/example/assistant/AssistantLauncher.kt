@@ -1,5 +1,7 @@
 package com.example.assistant
 
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,6 +15,8 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.speech.RecognizerIntent
+import com.example.VoiceTriggerActivity
+import com.example.bluetooth.CompanionBridgeHelper
 import com.example.data.EventSeverity
 import com.example.data.PodVoiceRuntimeBus
 import com.example.data.PodVoiceSettings
@@ -35,6 +39,7 @@ object AssistantLauncher {
     private const val PKG_BIXBY = "com.samsung.android.bixby.agent"
 
     private const val DEBOUNCE_WINDOW_MS = 1200L
+
     @Volatile
     private var lastLaunchedAtMs = 0L
 
@@ -75,7 +80,6 @@ object AssistantLauncher {
             }
         }
 
-        // Also check explicitly queried well-known assistant packages
         val knownPackages = listOf(
             PKG_GEMINI,
             PKG_GOOGLE,
@@ -103,6 +107,81 @@ object AssistantLauncher {
         return discovered.values.toList()
     }
 
+    /**
+     * Entry point called from AirPodsBridgeService (background foreground-service context).
+     *
+     * On Android 14–16 (Samsung One UI), calling startActivity() directly from a background service
+     * is silently dropped by Background Activity Launch (BAL) restrictions unless the app has a
+     * CompanionDeviceManager association. Here we:
+     * 1) Always provide immediate haptic/chime feedback and launch VoiceTriggerActivity using
+     *    MODE_BACKGROUND_ACTIVITY_START_ALLOWED (wakes lockscreen & hands off to Assistant from
+     *    a foreground Activity context).
+     * 2) If CompanionDeviceManager is not yet associated, also invoke system-level
+     *    BluetoothHeadset.startVoiceRecognition() so Samsung Bluetooth stack opens the default
+     *    voice assistant even without BAL exemption, and log clear instructions.
+     */
+    suspend fun triggerFromBackground(
+        context: Context,
+        settings: PodVoiceSettings,
+        source: String,
+        onStartHfpVoiceRecognition: (() -> Boolean)? = null,
+    ): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lastLaunchedAtMs < DEBOUNCE_WINDOW_MS) {
+            PodVoiceRuntimeBus.log("TRIGGER", "Повторный импульс ($source) отфильтрован", EventSeverity.INFO)
+            return false
+        }
+        lastLaunchedAtMs = now
+
+        val hasCompanion = CompanionBridgeHelper.hasActiveAssociation(context)
+        PodVoiceRuntimeBus.updateState {
+            it.copy(
+                lastTriggerSource = source,
+                lastTriggerTimestampMs = now,
+            )
+        }
+        PodVoiceRuntimeBus.log(
+            "TRIGGER",
+            "Сигнал из фона: $source (Companion=$hasCompanion)",
+            EventSeverity.TRIGGER,
+        )
+
+        if (!hasCompanion && onStartHfpVoiceRecognition != null) {
+            val hfpStarted = onStartHfpVoiceRecognition()
+            if (hfpStarted) {
+                PodVoiceRuntimeBus.log(
+                    "HFP-VR",
+                    "Запущен системный Bluetooth Voice Recognition (HFP)",
+                    EventSeverity.SUCCESS,
+                )
+            } else {
+                PodVoiceRuntimeBus.log(
+                    "BAL",
+                    "Нет привязки CompanionDeviceManager — Samsung One UI может блокировать открытие ассистента из фона. Нажмите «Привязать AirPods» на вкладке Пульт.",
+                    EventSeverity.WARNING,
+                )
+            }
+        }
+
+        val trampolineLaunched = withContext(Dispatchers.Main) {
+            launchVoiceTriggerTrampoline(context, source)
+        }
+
+        if (!trampolineLaunched) {
+            return triggerAssistant(
+                context = context,
+                settings = settings,
+                source = source,
+                bypassDebounce = true,
+            )
+        }
+        return true
+    }
+
+    /**
+     * Launches the target voice assistant directly (ideal when invoked from a foreground Activity
+     * such as VoiceTriggerActivity or the Test button in MainActivity).
+     */
     suspend fun triggerAssistant(
         context: Context,
         settings: PodVoiceSettings,
@@ -122,7 +201,7 @@ object AssistantLauncher {
                 lastTriggerTimestampMs = now,
             )
         }
-        PodVoiceRuntimeBus.log("TRIGGER", "Получен сигнал удержания: $source", EventSeverity.TRIGGER)
+        PodVoiceRuntimeBus.log("TRIGGER", "Вызов ассистента: $source", EventSeverity.TRIGGER)
 
         if (settings.hapticFeedbackEnabled) {
             performSubtleHaptic(context)
@@ -142,42 +221,102 @@ object AssistantLauncher {
             delay(settings.triggerDelayMs.toLong())
         }
 
-        val launched = withContext(Dispatchers.Main) {
+        val launchedComponent = withContext(Dispatchers.Main) {
             launchTargetAssistantIntent(context, settings)
         }
 
-        if (launched) {
+        if (launchedComponent != null) {
             PodVoiceRuntimeBus.log(
                 "ASSIST",
-                "Голосовой ассистент успешно вызван (${settings.targetAssistant.id})",
+                "Открыт ассистент: $launchedComponent",
                 EventSeverity.SUCCESS,
             )
+            return true
         } else {
             PodVoiceRuntimeBus.log(
                 "ASSIST",
                 "Не найден подходящий ассистент на устройстве. Проверьте настройки ассистента.",
                 EventSeverity.ERROR,
             )
+            return false
         }
-        return launched
     }
 
-    private fun launchTargetAssistantIntent(context: Context, settings: PodVoiceSettings): Boolean {
+    private fun launchVoiceTriggerTrampoline(context: Context, source: String): Boolean {
+        val intent = Intent(context, VoiceTriggerActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
+            )
+            putExtra(VoiceTriggerActivity.EXTRA_FROM_BRIDGE, true)
+            putExtra(VoiceTriggerActivity.EXTRA_SOURCE, source)
+        }
+
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val options = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                val pi = PendingIntent.getActivity(
+                    context,
+                    9021,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                pi.send(context, 0, null, null, null, null, options.toBundle())
+            } else {
+                context.startActivity(intent)
+            }
+            true
+        } catch (e: Exception) {
+            PodVoiceRuntimeBus.log(
+                "BAL",
+                "Не удалось открыть окно пробуждения: ${e.localizedMessage}",
+                EventSeverity.WARNING,
+            )
+            false
+        }
+    }
+
+    private fun launchTargetAssistantIntent(context: Context, settings: PodVoiceSettings): String? {
+        val pm = context.packageManager
         val candidates = buildCandidateIntents(context, settings)
         for (intent in candidates) {
-            // Avoid recursively launching our own VoiceTriggerActivity
-            val resolved = context.packageManager.resolveActivity(intent, 0)
-            if (resolved?.activityInfo?.packageName == context.packageName) {
-                continue
-            }
+            val resolved = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                }
+            } catch (_: Exception) {
+                null
+            } ?: continue
+
+            val resolvedPkg = resolved.activityInfo?.packageName ?: continue
+            if (resolvedPkg == context.packageName) continue
+
+            // Avoid Android ResolverActivity loops when a specific package was requested
+            if (resolvedPkg == "android" && intent.`package` != null) continue
+
             try {
-                context.startActivity(intent)
-                return true
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val opts = ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                    context.startActivity(intent, opts.toBundle())
+                } else {
+                    context.startActivity(intent)
+                }
+                return "$resolvedPkg (${intent.action?.substringAfterLast('.') ?: "LAUNCH"})"
             } catch (_: Exception) {
                 // Try next fallback candidate
             }
         }
-        return false
+        return null
     }
 
     private fun buildCandidateIntents(context: Context, settings: PodVoiceSettings): List<Intent> {
@@ -186,9 +325,22 @@ object AssistantLauncher {
 
         fun addForPackage(pkg: String) {
             if (!isPackageInstalled(context.packageManager, pkg)) return
-            list.add(Intent(Intent.ACTION_VOICE_COMMAND).setPackage(pkg).addFlags(flags))
-            list.add(Intent(Intent.ACTION_ASSIST).setPackage(pkg).addFlags(flags))
-            list.add(Intent(RecognizerIntent.ACTION_VOICE_SEARCH_HANDS_FREE).setPackage(pkg).addFlags(flags))
+            list.add(
+                Intent(Intent.ACTION_VOICE_COMMAND)
+                    .setPackage(pkg)
+                    .addFlags(flags)
+            )
+            list.add(
+                Intent(Intent.ACTION_ASSIST)
+                    .setPackage(pkg)
+                    .addFlags(flags)
+            )
+            list.add(
+                Intent(RecognizerIntent.ACTION_VOICE_SEARCH_HANDS_FREE)
+                    .setPackage(pkg)
+                    .putExtra(RecognizerIntent.EXTRA_SECURE, false)
+                    .addFlags(flags)
+            )
             context.packageManager.getLaunchIntentForPackage(pkg)?.let { launch ->
                 list.add(launch.addFlags(flags))
             }
@@ -208,16 +360,15 @@ object AssistantLauncher {
                 }
             }
             TargetAssistantType.SYSTEM_DEFAULT -> {
-                // Prefer non-self handlers for ASSIST / VOICE_SEARCH_HANDS_FREE
-                val defaultHandsFree = Intent(RecognizerIntent.ACTION_VOICE_SEARCH_HANDS_FREE)
-                    .putExtra(RecognizerIntent.EXTRA_SECURE, false)
-                    .addFlags(flags)
-                list.add(defaultHandsFree)
+                list.add(
+                    Intent(RecognizerIntent.ACTION_VOICE_SEARCH_HANDS_FREE)
+                        .putExtra(RecognizerIntent.EXTRA_SECURE, false)
+                        .addFlags(flags)
+                )
                 list.add(Intent(Intent.ACTION_ASSIST).addFlags(flags))
             }
         }
 
-        // Universal fallbacks (excluding self)
         val installedAssistants = discoverInstalledAssistants(context)
         for (assistant in installedAssistants) {
             list.add(Intent(Intent.ACTION_VOICE_COMMAND).setPackage(assistant.packageName).addFlags(flags))

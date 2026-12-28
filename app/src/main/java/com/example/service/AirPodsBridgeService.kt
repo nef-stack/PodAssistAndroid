@@ -229,10 +229,11 @@ class AirPodsBridgeService : Service() {
                             EventSeverity.TRIGGER,
                         )
                         serviceScope.launch {
-                            AssistantLauncher.triggerAssistant(
+                            AssistantLauncher.triggerFromBackground(
                                 context = applicationContext,
                                 settings = currentSettings,
                                 source = "AirPods HFP SCO",
+                                onStartHfpVoiceRecognition = ::startBluetoothVoiceRecognition,
                             )
                         }
                     }
@@ -252,10 +253,11 @@ class AirPodsBridgeService : Service() {
                             EventSeverity.TRIGGER,
                         )
                         serviceScope.launch {
-                            AssistantLauncher.triggerAssistant(
+                            AssistantLauncher.triggerFromBackground(
                                 context = applicationContext,
                                 settings = currentSettings,
                                 source = "Samsung Bluetooth SCO",
+                                onStartHfpVoiceRecognition = ::startBluetoothVoiceRecognition,
                             )
                         }
                     }
@@ -512,10 +514,11 @@ class AirPodsBridgeService : Service() {
             KeyEvent.KEYCODE_ASSIST -> {
                 if (event.action == KeyEvent.ACTION_DOWN) {
                     serviceScope.launch {
-                        AssistantLauncher.triggerAssistant(
+                        AssistantLauncher.triggerFromBackground(
                             context = applicationContext,
                             settings = currentSettings,
                             source = "Клавиша гарнитуры (${KeyEvent.keyCodeToString(event.keyCode)})",
+                            onStartHfpVoiceRecognition = ::startBluetoothVoiceRecognition,
                         )
                     }
                     return true
@@ -525,10 +528,11 @@ class AirPodsBridgeService : Service() {
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
                 if (currentSettings.triplePressTriggerEnabled && event.action == KeyEvent.ACTION_DOWN) {
                     serviceScope.launch {
-                        AssistantLauncher.triggerAssistant(
+                        AssistantLauncher.triggerFromBackground(
                             context = applicationContext,
                             settings = currentSettings,
                             source = "Тройное нажатие ножки AirPods 4",
+                            onStartHfpVoiceRecognition = ::startBluetoothVoiceRecognition,
                         )
                     }
                     return true
@@ -547,10 +551,11 @@ class AirPodsBridgeService : Service() {
                         ) {
                             headsetLongPressHandled = true
                             serviceScope.launch {
-                                AssistantLauncher.triggerAssistant(
+                                AssistantLauncher.triggerFromBackground(
                                     context = applicationContext,
                                     settings = currentSettings,
                                     source = "Удержание кнопки гарнитуры (HEADSETHOOK)",
+                                    onStartHfpVoiceRecognition = ::startBluetoothVoiceRecognition,
                                 )
                             }
                             return true
@@ -562,10 +567,11 @@ class AirPodsBridgeService : Service() {
                         if (!headsetLongPressHandled && heldMs >= LONG_PRESS_THRESHOLD_MS) {
                             headsetLongPressHandled = true
                             serviceScope.launch {
-                                AssistantLauncher.triggerAssistant(
+                                AssistantLauncher.triggerFromBackground(
                                     context = applicationContext,
                                     settings = currentSettings,
                                     source = "Длительное нажатие (${heldMs} мс)",
+                                    onStartHfpVoiceRecognition = ::startBluetoothVoiceRecognition,
                                 )
                             }
                             return true
@@ -575,6 +581,24 @@ class AirPodsBridgeService : Service() {
             }
         }
         return false
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startBluetoothVoiceRecognition(): Boolean {
+        if (!BluetoothDeviceInspector.hasBluetoothConnectPermission(this)) return false
+        val proxy = headsetProxy ?: return false
+        val connected = try {
+            proxy.connectedDevices.orEmpty()
+        } catch (_: SecurityException) {
+            return false
+        }
+        val target = connected.firstOrNull { matchesSelectedOrAirPods(it) } ?: connected.firstOrNull()
+            ?: return false
+        return try {
+            proxy.startVoiceRecognition(target)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun releaseMediaSession() {

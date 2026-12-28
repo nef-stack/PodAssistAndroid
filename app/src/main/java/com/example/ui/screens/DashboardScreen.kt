@@ -92,6 +92,7 @@ fun DashboardScreen(
     onTestTrigger: () -> Unit,
     onOpenDevicePicker: () -> Unit,
     onRequestPermissions: () -> Unit,
+    onLinkCompanion: () -> Unit,
     onNavigateToGestures: () -> Unit,
     onNavigateToSetup: () -> Unit,
     modifier: Modifier = Modifier,
@@ -182,6 +183,54 @@ fun DashboardScreen(
                                 .testTag("dashboard_grant_permissions_button"),
                         ) {
                             Text(stringResource(R.string.btn_configure))
+                        }
+                    }
+                }
+            }
+        }
+
+        // CompanionDeviceManager background-launch exemption banner for Samsung S22 (Android 14+)
+        item {
+            AnimatedVisibility(visible = hasPermissions && !env.hasCompanionAssociation) {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LockOpen,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.step_companion_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.step_companion_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = onLinkCompanion,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("dashboard_link_companion_button"),
+                        ) {
+                            Text(stringResource(R.string.btn_link_companion))
                         }
                     }
                 }

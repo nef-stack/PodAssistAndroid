@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -115,6 +116,18 @@ fun PodVoiceApp(viewModel: PodVoiceViewModel = viewModel()) {
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         viewModel.refreshEnvironment()
+    }
+
+    val companionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) {
+        viewModel.refreshEnvironment()
+    }
+
+    val requestCompanionLink: () -> Unit = {
+        viewModel.requestCompanionAssociation { intentSender ->
+            companionLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+        }
     }
 
     val requestRuntimePermissions: () -> Unit = {
@@ -238,6 +251,7 @@ fun PodVoiceApp(viewModel: PodVoiceViewModel = viewModel()) {
                                 showDevicePicker = true
                             },
                             onRequestPermissions = requestRuntimePermissions,
+                            onLinkCompanion = requestCompanionLink,
                             onNavigateToGestures = { currentTab = PodVoiceTab.GESTURES },
                             onNavigateToSetup = { currentTab = PodVoiceTab.SETUP },
                             modifier = contentModifier,
@@ -267,6 +281,7 @@ fun PodVoiceApp(viewModel: PodVoiceViewModel = viewModel()) {
                                 viewModel.refreshEnvironment()
                                 showDevicePicker = true
                             },
+                            onLinkCompanion = requestCompanionLink,
                             onOpenVoiceSettings = viewModel::openVoiceAssistantSettings,
                             onOpenBatterySettings = viewModel::openAppDetailsForBattery,
                             onCopyLogs = copyLogsToClipboard,

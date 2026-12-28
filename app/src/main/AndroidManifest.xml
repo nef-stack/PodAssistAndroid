@@ -20,9 +20,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Bluetooth SCO audio routing and subtle haptic confirmation -->
+    <!-- Audio / Haptics -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Official Android CompanionDeviceManager support for Background Activity Launch exemption -->
+    <uses-feature
+        android:name="android.software.companion_device_setup"
+        android:required="false" />
 
     <!-- Explicit Play-compliant package visibility for installed voice assistants -->
     <queries>

@@ -96,12 +96,15 @@
     <string name="step_notif_perm_desc">Требуется для стабильной работы фонового моста подключённого устройства.</string>
     <string name="step_device_pair_title">3. Выбор AirPods 4</string>
     <string name="step_device_pair_desc">Подключите AirPods 4 в настройках Bluetooth Samsung и выберите их в PodVoice.</string>
+    <string name="step_companion_title">Разрешить запуск из фона (Companion)</string>
+    <string name="step_companion_desc">Android на Samsung S22 блокирует открытие ассистента из фоновой службы (вибрация есть, а окно не открывается). Привяжите AirPods через системный диалог Android — это официально разрешит мгновенный запуск ассистента даже с выключенным экраном.</string>
+    <string name="btn_link_companion">Привязать</string>
     <string name="step_default_assist_title">4. Ассистент по умолчанию (One UI)</string>
     <string name="step_default_assist_desc">Откройте системные настройки цифрового помощника, чтобы выбрать Google/Gemini (или Bixby) и разрешить работу на экране блокировки.</string>
     <string name="step_battery_title">5. Батарея: «Без ограничений»</string>
     <string name="step_battery_desc">В свойствах приложения откройте «Батарея» → «Без ограничений», чтобы Samsung One UI не усыплял мост в фоне.</string>
     <string name="step_anc_tip_title">Важно для AirPods 4 с ANC</string>
-    <string name="step_anc_tip_desc">В версии AirPods 4 без ANC удержание ножки сразу отправляет сигнал ассистента (HFP). В версии с ANC заводское удержание переключает шумоподавление — используйте кнопку «Применить к AirPods 4» во вкладке «Жесты», либо один раз назначьте удержание левого или правого наушника на Siri на любом iPhone/Mac (настройка сохраняется внутри чипа H2 наушников).</string>
+    <string name="step_anc_tip_desc">Прошивка чипа H2 в AirPods 4 с шумоподавлением при подключении к Android всегда переводит длительное удержание ножки на переключение шумоподавления (даже если на Mac/iPhone выбрана Siri). Для вызова ассистента на Samsung S22 используйте «Тройное нажатие → Ассистент» во вкладке «Жесты» (включено по умолчанию) и выполните привязку Companion выше.</string>
 
     <string name="btn_done">Готово</string>
     <string name="btn_configure">Настроить</string>

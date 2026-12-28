@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
@@ -11,6 +12,7 @@ import com.example.assistant.DiscoveredAssistant
 import com.example.bluetooth.AapApplyResult
 import com.example.bluetooth.AirPodsAapController
 import com.example.bluetooth.BluetoothDeviceInspector
+import com.example.bluetooth.CompanionBridgeHelper
 import com.example.bluetooth.PairedAudioDevice
 import com.example.data.BridgeRuntimeState
 import com.example.data.DiagnosticEvent
@@ -38,6 +40,7 @@ data class SystemEnvironmentState(
     val hasBluetoothConnect: Boolean = false,
     val hasBluetoothScan: Boolean = false,
     val hasNotificationPermission: Boolean = false,
+    val hasCompanionAssociation: Boolean = false,
     val isBluetoothEnabled: Boolean = false,
     val pairedDevices: List<PairedAudioDevice> = emptyList(),
     val discoveredAssistants: List<DiscoveredAssistant> = emptyList(),
@@ -84,6 +87,7 @@ class PodVoiceViewModel(application: Application) : AndroidViewModel(application
         val btConnect = BluetoothDeviceInspector.hasBluetoothConnectPermission(appContext)
         val btScan = BluetoothDeviceInspector.hasBluetoothScanPermission(appContext)
         val notif = BluetoothDeviceInspector.hasNotificationPermission(appContext)
+        val companionOk = CompanionBridgeHelper.hasActiveAssociation(appContext)
         val btEnabled = BluetoothDeviceInspector.isBluetoothEnabled(appContext)
         val paired = if (btConnect) BluetoothDeviceInspector.getPairedAudioDevices(appContext) else emptyList()
         val assistants = AssistantLauncher.discoverInstalledAssistants(appContext)
@@ -93,6 +97,7 @@ class PodVoiceViewModel(application: Application) : AndroidViewModel(application
                 hasBluetoothConnect = btConnect,
                 hasBluetoothScan = btScan,
                 hasNotificationPermission = notif,
+                hasCompanionAssociation = companionOk,
                 isBluetoothEnabled = btEnabled,
                 pairedDevices = paired,
                 discoveredAssistants = assistants,
@@ -223,6 +228,26 @@ class PodVoiceViewModel(application: Application) : AndroidViewModel(application
                 showMessage("На телефоне не найден установленный голосовой ассистент")
             }
         }
+    }
+
+    fun requestCompanionAssociation(onIntentSenderReady: (IntentSender) -> Unit) {
+        val current = uiState.value
+        val address = current.settings.selectedDeviceAddress
+            .ifBlank { current.runtime.connectedDeviceAddress.orEmpty() }
+            .ifBlank { current.env.pairedDevices.firstOrNull { it.isLikelyAirPods }?.address.orEmpty() }
+
+        CompanionBridgeHelper.requestAirPodsAssociation(
+            context = appContext,
+            deviceAddress = address,
+            onIntentSenderReady = onIntentSenderReady,
+            onAlreadyAssociated = {
+                refreshEnvironment()
+                showMessage("Привязка AirPods активна — запуск ассистента из фона разрешён")
+            },
+            onFailure = { err ->
+                showMessage(err)
+            },
+        )
     }
 
     fun clearLogs() {

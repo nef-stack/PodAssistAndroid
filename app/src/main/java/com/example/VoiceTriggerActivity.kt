@@ -12,17 +12,24 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Transparent lock-screen-capable activity registered for android.intent.action.VOICE_COMMAND
- * and android.intent.action.ASSIST. When the user long-presses the force sensor on Apple AirPods 4,
- * Android's Bluetooth HFP stack dispatches ACTION_VOICE_COMMAND here so PodVoice can play the
- * Siri-style chime, route the AirPods SCO mic, wake the screen, and launch the chosen assistant.
+ * Transparent lock-screen-capable activity handling both system ACTION_VOICE_COMMAND /
+ * ACTION_ASSIST and background handoffs from AirPodsBridgeService. Because this Activity
+ * becomes the active foreground Activity (waking the screen when locked), launching Google
+ * Assistant / Gemini / Bixby from here succeeds cleanly without Android BAL blocks.
  */
 class VoiceTriggerActivity : ComponentActivity() {
+
+    companion object {
+        const val EXTRA_FROM_BRIDGE = "com.example.extra.FROM_BRIDGE"
+        const val EXTRA_SOURCE = "com.example.extra.SOURCE"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val settingsRepo = SettingsRepository(applicationContext)
+        val fromBridge = intent?.getBooleanExtra(EXTRA_FROM_BRIDGE, false) == true
+        val bridgeSource = intent?.getStringExtra(EXTRA_SOURCE)
         val actionName = intent?.action ?: "VOICE_TRIGGER"
 
         lifecycleScope.launch {
@@ -32,16 +39,17 @@ class VoiceTriggerActivity : ComponentActivity() {
                 configureLockScreenWake()
             }
 
-            val sourceLabel = when (actionName) {
+            val sourceLabel = bridgeSource ?: when (actionName) {
                 android.content.Intent.ACTION_VOICE_COMMAND -> "AirPods HFP (VOICE_COMMAND)"
                 android.content.Intent.ACTION_ASSIST -> "Системный ASSIST"
                 else -> "Прямой вызов ($actionName)"
             }
 
             AssistantLauncher.triggerAssistant(
-                context = applicationContext,
+                context = this@VoiceTriggerActivity,
                 settings = settings,
                 source = sourceLabel,
+                bypassDebounce = fromBridge,
             )
 
             finish()
