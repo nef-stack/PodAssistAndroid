@@ -48,6 +48,7 @@ data class BridgeRuntimeState(
     val lastTriggerSource: String? = null,
     val lastTriggerTimestampMs: Long = 0L,
     val batteryTelemetry: AirPodsBatteryTelemetry? = null,
+    val overallBatteryPercent: Int? = null,
 )
 
 /**

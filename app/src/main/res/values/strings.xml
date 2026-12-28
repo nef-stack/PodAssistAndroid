@@ -23,7 +23,8 @@
     <string name="battery_case">Кейс</string>
     <string name="battery_unavailable">—</string>
     <string name="in_ear_label">В ушах</string>
-    <string name="ble_telemetry_hint">Заряд появится при BLE-сигнале от AirPods рядом</string>
+    <string name="ble_telemetry_hint">Откройте крышку кейса AirPods 4 рядом с телефоном для раздельного заряда (Л / П / Кейс)</string>
+    <string name="ble_hfp_fallback_hint">Общий заряд по Bluetooth HFP: %1$d%% • откройте крышку кейса для раздельного заряда</string>
 
     <!-- Primary Controls -->
     <string name="bridge_title">Мост голосового ассистента</string>
@@ -49,10 +50,12 @@
     <!-- Gestures & Assistant Screen -->
     <string name="section_target_assistant">Целевой ассистент на телефоне</string>
     <string name="section_target_assistant_desc">Выберите ассистента, который откроется при длительном удержании кнопки на ножке AirPods 4.</string>
-    <string name="assistant_default_system">Системный ассистент по умолчанию</string>
-    <string name="assistant_default_system_desc">Запускает выбранного в настройках Samsung ассистента (Google / Gemini / Bixby)</string>
-    <string name="assistant_google">Google Ассистент / Gemini</string>
-    <string name="assistant_google_desc">Голосовой поиск и ассистент Google напрямую</string>
+    <string name="assistant_default_system">Системный (как кнопка Power)</string>
+    <string name="assistant_default_system_desc">Вызывает голосовой ассистент по умолчанию через ACTION_VOICE_COMMAND (Gemini / Bixby)</string>
+    <string name="assistant_google">Gemini (голосовой оверлей)</string>
+    <string name="assistant_google_desc">Всплывающий голосовой оверлей Gemini / Google без открытия ленты Google</string>
+    <string name="assistant_gemini_app">Приложение Gemini</string>
+    <string name="assistant_gemini_app_desc">Открывает приложение Gemini (com.google.android.apps.bard) напрямую</string>
     <string name="assistant_bixby">Samsung Bixby</string>
     <string name="assistant_bixby_desc">Встроенный голосовой ассистент Samsung One UI</string>
 

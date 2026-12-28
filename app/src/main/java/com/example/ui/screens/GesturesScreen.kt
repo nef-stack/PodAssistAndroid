@@ -97,6 +97,13 @@ fun GesturesScreen(
                     testTag = "assistant_option_google",
                 )
                 AssistantOptionCard(
+                    title = stringResource(R.string.assistant_gemini_app),
+                    description = stringResource(R.string.assistant_gemini_app_desc),
+                    selected = settings.targetAssistant == TargetAssistantType.GEMINI_APP,
+                    onClick = { onSelectAssistant(TargetAssistantType.GEMINI_APP, "", "") },
+                    testTag = "assistant_option_gemini_app",
+                )
+                AssistantOptionCard(
                     title = stringResource(R.string.assistant_default_system),
                     description = stringResource(R.string.assistant_default_system_desc),
                     selected = settings.targetAssistant == TargetAssistantType.SYSTEM_DEFAULT,

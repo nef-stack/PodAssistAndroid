@@ -18,6 +18,7 @@ private val Context.podVoiceDataStore: DataStore<Preferences> by preferencesData
 enum class TargetAssistantType(val id: String) {
     SYSTEM_DEFAULT("system_default"),
     GOOGLE_GEMINI("google_gemini"),
+    GEMINI_APP("gemini_app"),
     SAMSUNG_BIXBY("samsung_bixby"),
     CUSTOM_PACKAGE("custom_package");
 

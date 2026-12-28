@@ -148,4 +148,15 @@ object BluetoothDeviceInspector {
             false
         }
     }
+
+    fun readHfpBatteryLevel(device: BluetoothDevice?): Int? {
+        if (device == null) return null
+        return try {
+            val method = device.javaClass.getMethod("getBatteryLevel")
+            val level = method.invoke(device) as? Int ?: return null
+            if (level in 0..100) level else null
+        } catch (_: Exception) {
+            null
+        }
+    }
 }

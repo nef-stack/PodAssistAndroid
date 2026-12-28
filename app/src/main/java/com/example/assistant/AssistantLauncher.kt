@@ -323,9 +323,9 @@ object AssistantLauncher {
     }
 
     /**
-     * Prioritizes Intent.ACTION_ASSIST (the real visible Google Assistant / Gemini / Bixby
-     * bottom-sheet overlay on Samsung S22 Android 14–16) instead of the deprecated headless
-     * VOICE_SEARCH_HANDS_FREE intent.
+     * Prioritizes Intent.ACTION_VOICE_COMMAND, which invokes the floating Gemini / Assistant
+     * voice overlay (identical to holding the Power button on Samsung S22) instead of
+     * Intent.ACTION_ASSIST on Google App which opens the main Google Search feed.
      */
     private fun buildCandidateIntents(
         context: Context,
@@ -339,23 +339,18 @@ object AssistantLauncher {
             if (baseFlags != 0) addFlags(baseFlags)
         }
 
-        fun addForPackage(pkg: String) {
+        fun addVoiceForPackage(pkg: String) {
             if (!isPackageInstalled(context.packageManager, pkg)) return
-            // 1. ACTION_ASSIST opens the visible listening overlay (Gemini / Google Assistant / Bixby)
-            list.add(
-                Intent(Intent.ACTION_ASSIST)
-                    .addCategory(Intent.CATEGORY_DEFAULT)
-                    .setPackage(pkg)
-                    .withBaseFlags()
-            )
-            // 2. ACTION_VOICE_COMMAND secondary fallback
             list.add(
                 Intent(Intent.ACTION_VOICE_COMMAND)
-                    .addCategory(Intent.CATEGORY_DEFAULT)
                     .setPackage(pkg)
                     .withBaseFlags()
             )
-            // 3. Direct app launch fallback (guarantees visible UI, e.g. Gemini / ChatGPT / Perplexity)
+            list.add(
+                Intent(Intent.ACTION_ASSIST)
+                    .setPackage(pkg)
+                    .withBaseFlags()
+            )
             context.packageManager.getLaunchIntentForPackage(pkg)?.let { launch ->
                 list.add(launch.withBaseFlags())
             }
@@ -363,19 +358,19 @@ object AssistantLauncher {
 
         when (settings.targetAssistant) {
             TargetAssistantType.GOOGLE_GEMINI -> {
-                // Prefer ACTION_ASSIST on Google App (handles both Gemini overlay & Google Assistant on S22)
+                // 1. Pure ACTION_VOICE_COMMAND (now that VoiceTriggerActivity doesn't intercept it)
+                //    routes directly to Samsung's configured Power-button Gemini Voice Overlay!
                 if (isPackageInstalled(context.packageManager, PKG_GOOGLE)) {
                     list.add(
-                        Intent(Intent.ACTION_ASSIST)
-                            .addCategory(Intent.CATEGORY_DEFAULT)
+                        Intent(Intent.ACTION_VOICE_COMMAND)
                             .setPackage(PKG_GOOGLE)
                             .withBaseFlags()
                     )
                 }
+                list.add(Intent(Intent.ACTION_VOICE_COMMAND).withBaseFlags())
                 if (isPackageInstalled(context.packageManager, PKG_GEMINI)) {
                     list.add(
-                        Intent(Intent.ACTION_ASSIST)
-                            .addCategory(Intent.CATEGORY_DEFAULT)
+                        Intent(Intent.ACTION_VOICE_COMMAND)
                             .setPackage(PKG_GEMINI)
                             .withBaseFlags()
                     )
@@ -383,42 +378,47 @@ object AssistantLauncher {
                         list.add(launch.withBaseFlags())
                     }
                 }
-                addForPackage(PKG_GOOGLE)
+            }
+
+            TargetAssistantType.GEMINI_APP -> {
+                if (isPackageInstalled(context.packageManager, PKG_GEMINI)) {
+                    context.packageManager.getLaunchIntentForPackage(PKG_GEMINI)?.let { launch ->
+                        list.add(launch.withBaseFlags())
+                    }
+                }
+                list.add(Intent(Intent.ACTION_VOICE_COMMAND).withBaseFlags())
             }
 
             TargetAssistantType.SAMSUNG_BIXBY -> {
-                addForPackage(PKG_BIXBY)
+                addVoiceForPackage(PKG_BIXBY)
             }
 
             TargetAssistantType.CUSTOM_PACKAGE -> {
                 if (settings.customAssistantPackage.isNotBlank()) {
-                    addForPackage(settings.customAssistantPackage)
+                    addVoiceForPackage(settings.customAssistantPackage)
                 }
             }
 
             TargetAssistantType.SYSTEM_DEFAULT -> {
-                // Pure ACTION_ASSIST resolves directly to the Samsung One UI Default Digital Assistant
-                list.add(
-                    Intent(Intent.ACTION_ASSIST)
-                        .addCategory(Intent.CATEGORY_DEFAULT)
-                        .withBaseFlags()
-                )
-                addForPackage(PKG_GOOGLE)
-                addForPackage(PKG_GEMINI)
-                addForPackage(PKG_BIXBY)
+                // Unscoped ACTION_VOICE_COMMAND invokes the system Power-button voice assistant
+                list.add(Intent(Intent.ACTION_VOICE_COMMAND).withBaseFlags())
+                if (isPackageInstalled(context.packageManager, PKG_GOOGLE)) {
+                    list.add(
+                        Intent(Intent.ACTION_VOICE_COMMAND)
+                            .setPackage(PKG_GOOGLE)
+                            .withBaseFlags()
+                    )
+                }
+                if (isPackageInstalled(context.packageManager, PKG_GEMINI)) {
+                    context.packageManager.getLaunchIntentForPackage(PKG_GEMINI)?.let { launch ->
+                        list.add(launch.withBaseFlags())
+                    }
+                }
             }
         }
 
-        // Universal visible fallbacks
-        val installedAssistants = discoverInstalledAssistants(context)
-        for (assistant in installedAssistants) {
-            list.add(
-                Intent(Intent.ACTION_ASSIST)
-                    .addCategory(Intent.CATEGORY_DEFAULT)
-                    .setPackage(assistant.packageName)
-                    .withBaseFlags()
-            )
-        }
+        // Universal voice command fallback
+        list.add(Intent(Intent.ACTION_VOICE_COMMAND).withBaseFlags())
         list.add(Intent(RecognizerIntent.ACTION_WEB_SEARCH).withBaseFlags())
 
         return list

@@ -246,6 +246,7 @@ fun DashboardScreen(
                 isConnected = runtime.connectedDeviceName != null,
                 isBridgeActive = runtime.serviceRunning,
                 telemetry = runtime.batteryTelemetry,
+                overallBatteryPercent = runtime.overallBatteryPercent,
                 onSelectDevice = onOpenDevicePicker,
             )
         }
@@ -324,6 +325,7 @@ fun DashboardScreen(
         item {
             val assistantName = when (settings.targetAssistant) {
                 TargetAssistantType.GOOGLE_GEMINI -> stringResource(R.string.assistant_google)
+                TargetAssistantType.GEMINI_APP -> stringResource(R.string.assistant_gemini_app)
                 TargetAssistantType.SAMSUNG_BIXBY -> stringResource(R.string.assistant_bixby)
                 TargetAssistantType.SYSTEM_DEFAULT -> stringResource(R.string.assistant_default_system)
                 TargetAssistantType.CUSTOM_PACKAGE -> settings.customAssistantLabel.ifBlank {
@@ -476,6 +478,7 @@ private fun AirPodsHeroCard(
     isConnected: Boolean,
     isBridgeActive: Boolean,
     telemetry: AirPodsBatteryTelemetry?,
+    overallBatteryPercent: Int?,
     onSelectDevice: () -> Unit,
 ) {
     val previewPainter = if (LocalInspectionMode.current) {
@@ -571,7 +574,7 @@ private fun AirPodsHeroCard(
                 }
             }
 
-            // Live BLE Battery Telemetry Strip
+            // Live BLE & HFP Battery Telemetry Strip
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.fillMaxWidth(),
@@ -586,14 +589,14 @@ private fun AirPodsHeroCard(
                     ) {
                         BatteryTile(
                             label = stringResource(R.string.battery_left),
-                            percent = telemetry?.leftPercent,
+                            percent = telemetry?.leftPercent ?: overallBatteryPercent,
                             charging = telemetry?.leftCharging == true,
                             inEar = telemetry?.leftInEar == true,
                             modifier = Modifier.weight(1f),
                         )
                         BatteryTile(
                             label = stringResource(R.string.battery_right),
-                            percent = telemetry?.rightPercent,
+                            percent = telemetry?.rightPercent ?: overallBatteryPercent,
                             charging = telemetry?.rightCharging == true,
                             inEar = telemetry?.rightInEar == true,
                             modifier = Modifier.weight(1f),
@@ -608,7 +611,11 @@ private fun AirPodsHeroCard(
                     }
                     if (telemetry == null) {
                         Text(
-                            text = stringResource(R.string.ble_telemetry_hint),
+                            text = if (overallBatteryPercent != null) {
+                                stringResource(R.string.ble_hfp_fallback_hint, overallBatteryPercent)
+                            } else {
+                                stringResource(R.string.ble_telemetry_hint)
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

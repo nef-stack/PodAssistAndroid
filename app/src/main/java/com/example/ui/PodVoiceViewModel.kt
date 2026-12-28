@@ -107,12 +107,17 @@ class PodVoiceViewModel(application: Application) : AndroidViewModel(application
 
         val activeConnected = paired.firstOrNull { it.isConnected && it.isLikelyAirPods }
             ?: paired.firstOrNull { it.isConnected }
+        val connectedBtDevice = activeConnected?.address?.let {
+            BluetoothDeviceInspector.findBluetoothDevice(appContext, it)
+        }
+        val hfpBattery = BluetoothDeviceInspector.readHfpBatteryLevel(connectedBtDevice)
         PodVoiceRuntimeBus.updateState { state ->
             state.copy(
                 bluetoothEnabled = btEnabled,
                 connectedDeviceName = activeConnected?.name ?: state.connectedDeviceName,
                 connectedDeviceAddress = activeConnected?.address ?: state.connectedDeviceAddress,
                 hfpConnected = activeConnected?.isConnected ?: state.hfpConnected,
+                overallBatteryPercent = hfpBattery ?: state.overallBatteryPercent,
             )
         }
     }

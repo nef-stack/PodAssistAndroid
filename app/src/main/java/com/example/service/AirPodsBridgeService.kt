@@ -56,6 +56,8 @@ class AirPodsBridgeService : Service() {
         private const val NOTIFICATION_ID = 4042
         private const val LONG_PRESS_THRESHOLD_MS = 520L
         private const val SELF_SCO_IGNORE_WINDOW_MS = 2800L
+        private const val ACTION_BATTERY_LEVEL_CHANGED = "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED"
+        private const val EXTRA_BATTERY_LEVEL = "android.bluetooth.device.extra.BATTERY_LEVEL"
 
         fun start(context: Context): Boolean {
             if (!BluetoothDeviceInspector.hasBluetoothConnectPermission(context)) {
@@ -103,6 +105,9 @@ class AirPodsBridgeService : Service() {
     private var receiversRegistered = false
     private var headsetButtonDownAtMs = 0L
     private var headsetLongPressHandled = false
+    private var lastLoggedBleModelHex: String? = null
+    private var lastBleRssi = Int.MIN_VALUE
+    private var lastBleTimestampMs = 0L
 
     private val headsetProxyListener = object : BluetoothProfile.ServiceListener {
         @SuppressLint("MissingPermission")
@@ -117,14 +122,17 @@ class AirPodsBridgeService : Service() {
                 val match = connected.firstOrNull { matchesSelectedOrAirPods(it) } ?: connected.firstOrNull()
                 if (match != null) {
                     val name = safeDeviceName(match)
+                    val hfpBattery = BluetoothDeviceInspector.readHfpBatteryLevel(match)
                     PodVoiceRuntimeBus.updateState {
                         it.copy(
                             hfpConnected = true,
                             connectedDeviceName = name,
                             connectedDeviceAddress = match.address,
+                            overallBatteryPercent = hfpBattery ?: it.overallBatteryPercent,
                         )
                     }
-                    PodVoiceRuntimeBus.log("HFP", "Активный профиль HFP обнаружен: $name", EventSeverity.SUCCESS)
+                    val batSuffix = if (hfpBattery != null) " (заряд $hfpBattery%)" else ""
+                    PodVoiceRuntimeBus.log("HFP", "Активный профиль HFP обнаружен: $name$batSuffix", EventSeverity.SUCCESS)
                     updateOngoingNotification()
                 }
             }
@@ -263,6 +271,16 @@ class AirPodsBridgeService : Service() {
                     }
                 }
 
+                ACTION_BATTERY_LEVEL_CHANGED -> {
+                    if (matchesSelectedOrAirPods(device)) {
+                        val level = intent.getIntExtra(EXTRA_BATTERY_LEVEL, -1)
+                        if (level in 0..100) {
+                            PodVoiceRuntimeBus.updateState { it.copy(overallBatteryPercent = level) }
+                            PodVoiceRuntimeBus.log("BAT", "Заряд ${safeDeviceName(device)} (HFP): $level%", EventSeverity.INFO)
+                        }
+                    }
+                }
+
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                     if (matchesSelectedOrAirPods(device)) {
                         PodVoiceRuntimeBus.updateState {
@@ -272,6 +290,7 @@ class AirPodsBridgeService : Service() {
                                 scoAudioActive = false,
                                 connectedDeviceName = null,
                                 connectedDeviceAddress = null,
+                                overallBatteryPercent = null,
                             )
                         }
                         PodVoiceRuntimeBus.log("BT", "Отключено устройство: ${safeDeviceName(device)}", EventSeverity.INFO)
@@ -289,16 +308,51 @@ class AirPodsBridgeService : Service() {
             val cmd = intent.getStringExtra(BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_CMD)
             if (!cmd.isNullOrBlank()) {
                 PodVoiceRuntimeBus.log("APPLE-AT", "Команда гарнитуры: $cmd", EventSeverity.INFO)
+                if (cmd.contains("IPHONEACCEV", ignoreCase = true)) {
+                    @Suppress("DEPRECATION")
+                    val args = intent.extras?.get(BluetoothHeadset.EXTRA_VENDOR_SPECIFIC_HEADSET_EVENT_ARGS) as? Array<*>
+                    val level = AppleBleParser.parseIphoneAccevBattery(args)
+                    if (level != null) {
+                        PodVoiceRuntimeBus.updateState { it.copy(overallBatteryPercent = level) }
+                        PodVoiceRuntimeBus.log("BAT", "Заряд Apple AT (+IPHONEACCEV): $level%", EventSeverity.INFO)
+                    }
+                }
             }
         }
     }
 
     private val bleScanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
+            val rssi = result.rssi
+            if (rssi < -82) return
             val mfgData = result.scanRecord?.getManufacturerSpecificData(AppleBleParser.APPLE_COMPANY_ID)
-            val telemetry = AppleBleParser.parseManufacturerData(mfgData) ?: return
+            val parsed = AppleBleParser.parseManufacturerData(mfgData) ?: return
+
+            val now = System.currentTimeMillis()
+            val stale = now - lastBleTimestampMs > 8_000L
+            if (!stale && rssi + 8 < lastBleRssi) {
+                return
+            }
+            lastBleRssi = rssi
+            lastBleTimestampMs = now
+
+            val telemetry = parsed.telemetry
+            val bestPod = listOfNotNull(telemetry.leftPercent, telemetry.rightPercent).minOrNull()
             PodVoiceRuntimeBus.updateState { state ->
-                state.copy(batteryTelemetry = telemetry)
+                state.copy(
+                    batteryTelemetry = telemetry,
+                    overallBatteryPercent = bestPod ?: state.overallBatteryPercent,
+                )
+            }
+
+            if (lastLoggedBleModelHex != parsed.modelIdHex) {
+                lastLoggedBleModelHex = parsed.modelIdHex
+                PodVoiceRuntimeBus.log(
+                    "BLE",
+                    "Получен заряд ${telemetry.modelName} (${parsed.modelIdHex}, ${rssi} dBm): " +
+                        "Л=${telemetry.leftPercent ?: "-"}% П=${telemetry.rightPercent ?: "-"}% Кейс=${telemetry.casePercent ?: "-"}%",
+                    EventSeverity.SUCCESS,
+                )
             }
         }
     }
@@ -426,6 +480,7 @@ class AirPodsBridgeService : Service() {
             addAction(BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED)
             addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(ACTION_BATTERY_LEVEL_CHANGED)
             addAction(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
         }
         ContextCompat.registerReceiver(
@@ -620,17 +675,21 @@ class AirPodsBridgeService : Service() {
 
         val scanner = adapter.bluetoothLeScanner ?: return
         val filter = ScanFilter.Builder()
-            .setManufacturerData(AppleBleParser.APPLE_COMPANY_ID, byteArrayOf())
+            .setManufacturerData(
+                AppleBleParser.APPLE_COMPANY_ID,
+                byteArrayOf(AppleBleParser.PROXIMITY_PAIRING_TYPE),
+                byteArrayOf(0xFF.toByte()),
+            )
             .build()
         val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)
+            .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
             .build()
 
         try {
             scanner.startScan(listOf(filter), settings, bleScanCallback)
             bleScanner = scanner
             isBleScanning = true
-            PodVoiceRuntimeBus.log("BLE", "Сканирование телеметрии Apple (0x004C) активно", EventSeverity.INFO)
+            PodVoiceRuntimeBus.log("BLE", "Сканирование телеметрии Apple (0x004C / 0x07) активно", EventSeverity.INFO)
         } catch (e: Exception) {
             PodVoiceRuntimeBus.log("BLE", "BLE-телеметрия недоступна: ${e.message}", EventSeverity.WARNING)
         }
