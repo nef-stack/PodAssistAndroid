@@ -238,7 +238,7 @@ object AssistantLauncher {
 
         if (settings.activationChimeEnabled) {
             withContext(Dispatchers.Default) {
-                playSiriStyleActivationChime()
+                playSiriStyleActivationChime(context)
             }
         }
 
@@ -592,44 +592,53 @@ object AssistantLauncher {
     }
 
     /**
-     * Synthesizes a clean, subtle Siri-inspired rising dual-tone harmonic chime (G5 -> C6)
-     * with smooth attack/release envelopes routed directly through the earbuds audio stream.
+     * Synthesizes a crisp Siri-inspired rising dual-tone harmonic chime (G5 -> C6) routed
+     * via USAGE_MEDIA directly to Bluetooth A2DP earbuds (AirPods 4). Includes a short silent
+     * lead-in to wake an idle A2DP codec and a silent flush tail so the Bluetooth audio buffer
+     * delivers the full chime before release — works even when the phone ringer is on Vibrate.
      */
-    private fun playSiriStyleActivationChime() {
-        val sampleRate = 24000
-        val tone1Ms = 75
-        val gapMs = 28
-        val tone2Ms = 115
-        val totalSamples = ((tone1Ms + gapMs + tone2Ms) * sampleRate) / 1000
-        val pcm = ShortArray(totalSamples)
+    private fun playSiriStyleActivationChime(context: Context) {
+        val sampleRate = 48000
+        val leadInMs = 130
+        val tone1Ms = 85
+        val gapMs = 25
+        val tone2Ms = 130
+        val tailMs = 200
+        val totalMs = leadInMs + tone1Ms + gapMs + tone2Ms + tailMs
 
+        val leadInSamples = (leadInMs * sampleRate) / 1000
         val tone1Samples = (tone1Ms * sampleRate) / 1000
         val gapSamples = (gapMs * sampleRate) / 1000
-        val tone2Samples = totalSamples - tone1Samples - gapSamples
+        val tone2Samples = (tone2Ms * sampleRate) / 1000
+        val tailSamples = (tailMs * sampleRate) / 1000
+        val totalSamples = leadInSamples + tone1Samples + gapSamples + tone2Samples + tailSamples
+        val pcm = ShortArray(totalSamples)
 
         fun writeNote(offset: Int, length: Int, freqHz: Double) {
             for (i in 0 until length) {
                 val t = i.toDouble() / sampleRate
                 val progress = i.toDouble() / length
                 val envelope = when {
-                    progress < 0.14 -> progress / 0.14
-                    progress > 0.65 -> (1.0 - progress) / 0.35
+                    progress < 0.12 -> progress / 0.12
+                    progress > 0.62 -> (1.0 - progress) / 0.38
                     else -> 1.0
                 }.coerceIn(0.0, 1.0)
                 val fundamental = sin(2.0 * PI * freqHz * t)
-                val softHarmonic = 0.22 * sin(2.0 * PI * (freqHz * 2.0) * t)
-                val sample = ((fundamental + softHarmonic) * envelope * 0.32 * Short.MAX_VALUE).toInt()
+                val softHarmonic = 0.25 * sin(2.0 * PI * (freqHz * 2.0) * t)
+                val sample = ((fundamental + softHarmonic) * envelope * 0.65 * Short.MAX_VALUE).toInt()
                 pcm[offset + i] = sample.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
             }
         }
 
-        writeNote(0, tone1Samples, 783.99) // G5
-        writeNote(tone1Samples + gapSamples, tone2Samples, 1046.50) // C6
+        val tone1Start = leadInSamples
+        val tone2Start = tone1Start + tone1Samples + gapSamples
+        writeNote(tone1Start, tone1Samples, 783.99) // G5
+        writeNote(tone2Start, tone2Samples, 1046.50) // C6
 
         var track: AudioTrack? = null
         try {
             val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
             val format = AudioFormat.Builder()
@@ -643,11 +652,28 @@ object AssistantLauncher {
                 .setBufferSizeInBytes(pcm.size * 2)
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
+
+            val audioManager = context.getSystemService(AudioManager::class.java)
+            val btOutput = audioManager
+                ?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                ?.firstOrNull { dev ->
+                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                        dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                }
+            if (btOutput != null) {
+                track.preferredDevice = btOutput
+            }
+
             track.write(pcm, 0, pcm.size)
             track.play()
-            Thread.sleep((tone1Ms + gapMs + tone2Ms + 30).toLong())
-        } catch (_: Exception) {
-            // Audio chime is non-fatal
+
+            val deadlineMs = System.currentTimeMillis() + totalMs + 140L
+            while (System.currentTimeMillis() < deadlineMs) {
+                if (track.playbackHeadPosition >= totalSamples) break
+                Thread.sleep(20)
+            }
+        } catch (e: Exception) {
+            PodVoiceRuntimeBus.log("AUDIO", "Ошибка сигнала активации: ${e.message}", EventSeverity.WARNING)
         } finally {
             try {
                 track?.stop()

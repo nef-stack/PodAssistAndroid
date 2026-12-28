@@ -53,6 +53,7 @@ fun SetupDiagnosticsScreen(
     onRequestPermissions: () -> Unit,
     onOpenDevicePicker: () -> Unit,
     onLinkCompanion: () -> Unit,
+    onOpenNotificationAccess: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onCopyLogs: () -> Unit,
@@ -141,6 +142,23 @@ fun SetupDiagnosticsScreen(
                 },
                 onAction = onLinkCompanion,
                 testTag = "setup_step_companion",
+            )
+        }
+
+        // Step 3c: NotificationListener access for intercepting triple-press during music playback
+        item {
+            SetupStepCard(
+                icon = Icons.Rounded.Notifications,
+                title = stringResource(R.string.step_media_proxy_title),
+                description = stringResource(R.string.step_media_proxy_desc),
+                completed = env.hasNotificationListenerAccess,
+                actionLabel = if (env.hasNotificationListenerAccess) {
+                    stringResource(R.string.btn_done)
+                } else {
+                    stringResource(R.string.btn_enable)
+                },
+                onAction = onOpenNotificationAccess,
+                testTag = "setup_step_media_proxy",
             )
         }
 

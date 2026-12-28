@@ -93,6 +93,7 @@ fun DashboardScreen(
     onOpenDevicePicker: () -> Unit,
     onRequestPermissions: () -> Unit,
     onLinkCompanion: () -> Unit,
+    onOpenNotificationAccess: () -> Unit,
     onNavigateToGestures: () -> Unit,
     onNavigateToSetup: () -> Unit,
     modifier: Modifier = Modifier,
@@ -231,6 +232,56 @@ fun DashboardScreen(
                                 .testTag("dashboard_link_companion_button"),
                         ) {
                             Text(stringResource(R.string.btn_link_companion))
+                        }
+                    }
+                }
+            }
+        }
+
+        // NotificationListener access callout for triple-press interception during music playback
+        item {
+            AnimatedVisibility(
+                visible = hasPermissions && env.hasCompanionAssociation && !env.hasNotificationListenerAccess,
+            ) {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.48f),
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.step_media_proxy_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.step_media_proxy_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenNotificationAccess,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("dashboard_enable_media_proxy_button"),
+                        ) {
+                            Text(stringResource(R.string.btn_enable))
                         }
                     }
                 }

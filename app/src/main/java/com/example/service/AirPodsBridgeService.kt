@@ -21,11 +21,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
+import android.media.AudioTrack
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -40,10 +46,13 @@ import com.example.data.PodVoiceSettings
 import com.example.data.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class AirPodsBridgeService : Service() {
 
@@ -54,7 +63,6 @@ class AirPodsBridgeService : Service() {
 
         private const val NOTIFICATION_CHANNEL_ID = "podvoice_airpods_bridge"
         private const val NOTIFICATION_ID = 4042
-        private const val LONG_PRESS_THRESHOLD_MS = 520L
         private const val SELF_SCO_IGNORE_WINDOW_MS = 25_000L
         private const val ACTION_BATTERY_LEVEL_CHANGED = "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED"
         private const val EXTRA_BATTERY_LEVEL = "android.bluetooth.device.extra.BATTERY_LEVEL"
@@ -103,11 +111,40 @@ class AirPodsBridgeService : Service() {
     private var bleScanner: BluetoothLeScanner? = null
     private var isBleScanning = false
     private var receiversRegistered = false
-    private var headsetButtonDownAtMs = 0L
-    private var headsetLongPressHandled = false
+    private var playbackCallbackRegistered = false
+    private var claimPriorityJob: Job? = null
+    @Volatile
+    private var isPlayingSilentClaim = false
+    @Volatile
+    private var lastSilentClaimAtMs = 0L
+    private var lastClaimedPlayerPkg: String? = null
     private var lastLoggedBleModelHex: String? = null
     private var lastBleRssi = Int.MIN_VALUE
     private var lastBleTimestampMs = 0L
+
+    private val audioPlaybackCallback: AudioManager.AudioPlaybackCallback? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            object : AudioManager.AudioPlaybackCallback() {
+                override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
+                    if (!currentSettings.triplePressTriggerEnabled) return
+                    if (isPlayingSilentClaim) return
+                    val now = System.currentTimeMillis()
+                    if (now - lastSilentClaimAtMs < 2400L) return
+                    // Don't interrupt immediately right after launching Gemini or playing our chime
+                    if (now - AssistantLauncher.lastAssistantLaunchAtMs < 3500L) return
+                    if (!MediaSessionProxy.isNotificationListenerEnabled(this@AirPodsBridgeService)) return
+
+                    val hasMediaUsage = configs.any { cfg ->
+                        cfg.audioAttributes.usage == AudioAttributes.USAGE_MEDIA
+                    }
+                    if (hasMediaUsage && MediaSessionProxy.hasActiveThirdPartyPlayback(this@AirPodsBridgeService)) {
+                        scheduleMediaButtonPriorityClaim()
+                    }
+                }
+            }
+        } else {
+            null
+        }
 
     private val headsetProxyListener = object : BluetoothProfile.ServiceListener {
         @SuppressLint("MissingPermission")
@@ -365,7 +402,7 @@ class AirPodsBridgeService : Service() {
         serviceScope.launch {
             settingsRepository.settingsFlow.collectLatest { settings ->
                 currentSettings = settings
-                syncMediaSession(settings.mediaButtonFallbackEnabled || settings.triplePressTriggerEnabled)
+                syncMediaSession(settings.triplePressTriggerEnabled)
                 refreshConnectedDevices()
                 updateOngoingNotification()
             }
@@ -422,10 +459,17 @@ class AirPodsBridgeService : Service() {
         }
 
         registerBluetoothReceivers()
+        registerPlaybackObserver()
         attachHeadsetProxy()
         refreshConnectedDevices()
         startBleTelemetryScan()
-        syncMediaSession(currentSettings.mediaButtonFallbackEnabled || currentSettings.triplePressTriggerEnabled)
+        syncMediaSession(currentSettings.triplePressTriggerEnabled)
+        if (currentSettings.triplePressTriggerEnabled &&
+            MediaSessionProxy.isNotificationListenerEnabled(this) &&
+            MediaSessionProxy.hasActiveThirdPartyPlayback(this)
+        ) {
+            scheduleMediaButtonPriorityClaim()
+        }
 
         PodVoiceRuntimeBus.updateState {
             it.copy(
@@ -438,6 +482,8 @@ class AirPodsBridgeService : Service() {
     }
 
     override fun onDestroy() {
+        claimPriorityJob?.cancel()
+        unregisterPlaybackObserver()
         stopBleTelemetryScan()
         releaseMediaSession()
         detachHeadsetProxy()
@@ -520,6 +566,122 @@ class AirPodsBridgeService : Service() {
         receiversRegistered = false
     }
 
+    private fun registerPlaybackObserver() {
+        if (playbackCallbackRegistered || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val cb = audioPlaybackCallback ?: return
+        val am = getSystemService(AudioManager::class.java) ?: return
+        try {
+            am.registerAudioPlaybackCallback(cb, Handler(Looper.getMainLooper()))
+            playbackCallbackRegistered = true
+        } catch (_: Exception) {
+            // ignore
+        }
+    }
+
+    private fun unregisterPlaybackObserver() {
+        if (!playbackCallbackRegistered || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val cb = audioPlaybackCallback ?: return
+        val am = getSystemService(AudioManager::class.java) ?: return
+        try {
+            am.unregisterAudioPlaybackCallback(cb)
+        } catch (_: Exception) {
+            // ignore
+        }
+        playbackCallbackRegistered = false
+    }
+
+    /**
+     * When another player (Spotify, YouTube Music, Yandex Music, etc.) starts playing, Android's
+     * MediaSessionStack routes Bluetooth AVRCP keys to that player. Emitting a 120ms silent PCM
+     * pulse WITHOUT requesting AudioFocus moves PodVoice to the top of the media button stack
+     * while music continues uninterrupted — then Play/Pause & Next are forwarded transparently via
+     * MediaSessionProxy and Triple-Press (PREVIOUS) summons Gemini instead of rewinding the track.
+     */
+    private fun scheduleMediaButtonPriorityClaim() {
+        claimPriorityJob?.cancel()
+        claimPriorityJob = serviceScope.launch {
+            delay(450L)
+            if (!currentSettings.triplePressTriggerEnabled) return@launch
+            if (!MediaSessionProxy.isNotificationListenerEnabled(this@AirPodsBridgeService)) return@launch
+            val activePlayer = MediaSessionProxy.findActiveThirdPartyPlayer(this@AirPodsBridgeService)
+                ?: return@launch
+
+            syncMediaSession(true)
+            setMediaSessionPlaybackState(PlaybackState.STATE_PLAYING)
+            isPlayingSilentClaim = true
+            lastSilentClaimAtMs = System.currentTimeMillis()
+            try {
+                withContext(Dispatchers.Default) {
+                    emitSilentMediaPriorityPulse()
+                }
+            } finally {
+                lastSilentClaimAtMs = System.currentTimeMillis()
+                isPlayingSilentClaim = false
+            }
+
+            if (lastClaimedPlayerPkg != activePlayer.packageName) {
+                lastClaimedPlayerPkg = activePlayer.packageName
+                PodVoiceRuntimeBus.log(
+                    "MEDIA-PROXY",
+                    "Перехват тройного нажатия активен поверх плеера: ${activePlayer.packageName}",
+                    EventSeverity.SUCCESS,
+                )
+            }
+        }
+    }
+
+    private fun emitSilentMediaPriorityPulse() {
+        val sampleRate = 48000
+        val durationMs = 120
+        val pcm = ShortArray((sampleRate * durationMs) / 1000) // pure digital silence
+        var track: AudioTrack? = null
+        try {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build()
+            track = AudioTrack.Builder()
+                .setAudioAttributes(attrs)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(pcm.size * 2)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+            track.write(pcm, 0, pcm.size)
+            track.play()
+            Thread.sleep((durationMs + 25).toLong())
+        } catch (_: Exception) {
+            // Non-fatal
+        } finally {
+            try {
+                track?.stop()
+                track?.release()
+            } catch (_: Exception) {
+                // ignore
+            }
+        }
+    }
+
+    private fun setMediaSessionPlaybackState(state: Int) {
+        val session = mediaSession ?: return
+        val playbackState = PlaybackState.Builder()
+            .setActions(
+                PlaybackState.ACTION_PLAY_PAUSE or
+                    PlaybackState.ACTION_PLAY or
+                    PlaybackState.ACTION_PAUSE or
+                    PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                    PlaybackState.ACTION_SKIP_TO_NEXT
+            )
+            .setState(state, 0L, if (state == PlaybackState.STATE_PLAYING) 1f else 0f)
+            .build()
+        session.setPlaybackState(playbackState)
+        session.isActive = true
+    }
+
     private fun syncMediaSession(enabled: Boolean) {
         if (!enabled) {
             releaseMediaSession()
@@ -540,19 +702,9 @@ class AirPodsBridgeService : Service() {
                     return handleHeadsetKeyEvent(keyEvent)
                 }
             })
-            val playbackState = PlaybackState.Builder()
-                .setActions(
-                    PlaybackState.ACTION_PLAY_PAUSE or
-                        PlaybackState.ACTION_PLAY or
-                        PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                        PlaybackState.ACTION_SKIP_TO_NEXT
-                )
-                .setState(PlaybackState.STATE_PAUSED, 0L, 1f)
-                .build()
-            setPlaybackState(playbackState)
-            isActive = true
         }
         mediaSession = session
+        setMediaSessionPlaybackState(PlaybackState.STATE_PAUSED)
     }
 
     private fun handleHeadsetKeyEvent(event: KeyEvent): Boolean {
@@ -581,57 +733,54 @@ class AirPodsBridgeService : Service() {
             }
 
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
-                if (currentSettings.triplePressTriggerEnabled && event.action == KeyEvent.ACTION_DOWN) {
-                    serviceScope.launch {
-                        AssistantLauncher.triggerFromBackground(
-                            context = applicationContext,
-                            settings = currentSettings,
-                            source = "Тройное нажатие ножки AirPods 4",
-                            onStartHfpVoiceRecognition = ::startBluetoothVoiceRecognition,
-                        )
+                if (currentSettings.triplePressTriggerEnabled) {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        serviceScope.launch {
+                            AssistantLauncher.triggerFromBackground(
+                                context = applicationContext,
+                                settings = currentSettings,
+                                source = "Тройное нажатие ножки AirPods 4",
+                                onStartHfpVoiceRecognition = ::startBluetoothVoiceRecognition,
+                            )
+                        }
                     }
                     return true
                 }
             }
 
-            KeyEvent.KEYCODE_HEADSETHOOK -> {
-                if (!currentSettings.mediaButtonFallbackEnabled) return false
-                when (event.action) {
-                    KeyEvent.ACTION_DOWN -> {
-                        if (event.repeatCount == 0) {
-                            headsetButtonDownAtMs = System.currentTimeMillis()
-                            headsetLongPressHandled = false
-                        } else if (!headsetLongPressHandled &&
-                            System.currentTimeMillis() - headsetButtonDownAtMs >= LONG_PRESS_THRESHOLD_MS
-                        ) {
-                            headsetLongPressHandled = true
-                            serviceScope.launch {
-                                AssistantLauncher.triggerFromBackground(
-                                    context = applicationContext,
-                                    settings = currentSettings,
-                                    source = "Удержание кнопки гарнитуры (HEADSETHOOK)",
-                                    onStartHfpVoiceRecognition = ::startBluetoothVoiceRecognition,
-                                )
-                            }
-                            return true
-                        }
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                if (MediaSessionProxy.isNotificationListenerEnabled(this)) {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        MediaSessionProxy.forwardPlayPause(this)
                     }
+                    return true
+                }
+            }
 
-                    KeyEvent.ACTION_UP -> {
-                        val heldMs = System.currentTimeMillis() - headsetButtonDownAtMs
-                        if (!headsetLongPressHandled && heldMs >= LONG_PRESS_THRESHOLD_MS) {
-                            headsetLongPressHandled = true
-                            serviceScope.launch {
-                                AssistantLauncher.triggerFromBackground(
-                                    context = applicationContext,
-                                    settings = currentSettings,
-                                    source = "Длительное нажатие (${heldMs} мс)",
-                                    onStartHfpVoiceRecognition = ::startBluetoothVoiceRecognition,
-                                )
-                            }
-                            return true
-                        }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                if (MediaSessionProxy.isNotificationListenerEnabled(this)) {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        MediaSessionProxy.forwardPlay(this)
                     }
+                    return true
+                }
+            }
+
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                if (MediaSessionProxy.isNotificationListenerEnabled(this)) {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        MediaSessionProxy.forwardPause(this)
+                    }
+                    return true
+                }
+            }
+
+            KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                if (MediaSessionProxy.isNotificationListenerEnabled(this)) {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        MediaSessionProxy.forwardNext(this)
+                    }
+                    return true
                 }
             }
         }

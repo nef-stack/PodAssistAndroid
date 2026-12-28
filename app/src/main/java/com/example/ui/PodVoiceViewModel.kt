@@ -10,8 +10,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.assistant.AssistantLauncher
 import com.example.assistant.DiscoveredAssistant
-import com.example.bluetooth.AapApplyResult
-import com.example.bluetooth.AirPodsAapController
 import com.example.bluetooth.BluetoothDeviceInspector
 import com.example.bluetooth.CompanionBridgeHelper
 import com.example.bluetooth.PairedAudioDevice
@@ -20,9 +18,9 @@ import com.example.data.DiagnosticEvent
 import com.example.data.PodVoiceRuntimeBus
 import com.example.data.PodVoiceSettings
 import com.example.data.SettingsRepository
-import com.example.data.StemHoldAction
 import com.example.data.TargetAssistantType
 import com.example.service.AirPodsBridgeService
+import com.example.service.MediaSessionProxy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,10 +40,10 @@ data class SystemEnvironmentState(
     val hasBluetoothScan: Boolean = false,
     val hasNotificationPermission: Boolean = false,
     val hasCompanionAssociation: Boolean = false,
+    val hasNotificationListenerAccess: Boolean = false,
     val isBluetoothEnabled: Boolean = false,
     val pairedDevices: List<PairedAudioDevice> = emptyList(),
     val discoveredAssistants: List<DiscoveredAssistant> = emptyList(),
-    val isApplyingAap: Boolean = false,
     val statusMessage: String? = null,
 )
 
@@ -89,6 +87,7 @@ class PodVoiceViewModel(application: Application) : AndroidViewModel(application
         val btScan = BluetoothDeviceInspector.hasBluetoothScanPermission(appContext)
         val notif = BluetoothDeviceInspector.hasNotificationPermission(appContext)
         val companionOk = CompanionBridgeHelper.hasActiveAssociation(appContext)
+        val notifListenerOk = MediaSessionProxy.isNotificationListenerEnabled(appContext)
         val btEnabled = BluetoothDeviceInspector.isBluetoothEnabled(appContext)
         val paired = if (btConnect) BluetoothDeviceInspector.getPairedAudioDevices(appContext) else emptyList()
         val assistants = AssistantLauncher.discoverInstalledAssistants(appContext)
@@ -99,6 +98,7 @@ class PodVoiceViewModel(application: Application) : AndroidViewModel(application
                 hasBluetoothScan = btScan,
                 hasNotificationPermission = notif,
                 hasCompanionAssociation = companionOk,
+                hasNotificationListenerAccess = notifListenerOk,
                 isBluetoothEnabled = btEnabled,
                 pairedDevices = paired,
                 discoveredAssistants = assistants,
@@ -170,10 +170,6 @@ class PodVoiceViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { settingsRepo.setScoMonitorEnabled(enabled) }
     }
 
-    fun setMediaButtonFallbackEnabled(enabled: Boolean) {
-        viewModelScope.launch { settingsRepo.setMediaButtonFallbackEnabled(enabled) }
-    }
-
     fun setTriplePressTriggerEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepo.setTriplePressTriggerEnabled(enabled) }
     }
@@ -196,29 +192,6 @@ class PodVoiceViewModel(application: Application) : AndroidViewModel(application
 
     fun setTriggerDelayMs(delayMs: Int) {
         viewModelScope.launch { settingsRepo.setTriggerDelayMs(delayMs) }
-    }
-
-    fun setStemActions(left: StemHoldAction, right: StemHoldAction) {
-        viewModelScope.launch { settingsRepo.setStemActions(left, right) }
-    }
-
-    fun applyAapStemConfig() {
-        val snapshot = uiState.value.settings
-        if (envState.value.isApplyingAap) return
-        viewModelScope.launch {
-            envState.update { it.copy(isApplyingAap = true) }
-            val result = AirPodsAapController.applyStemHoldMapping(
-                context = appContext,
-                deviceAddress = snapshot.selectedDeviceAddress,
-                leftAction = snapshot.leftStemAction,
-                rightAction = snapshot.rightStemAction,
-            )
-            envState.update { it.copy(isApplyingAap = false) }
-            when (result) {
-                is AapApplyResult.Success -> showMessage(result.message)
-                is AapApplyResult.Failure -> showMessage(result.reason)
-            }
-        }
     }
 
     fun testAssistantTrigger(launchContext: Context = appContext) {
@@ -279,6 +252,10 @@ class PodVoiceViewModel(application: Application) : AndroidViewModel(application
         if (!launchSettingsIntent(primary)) {
             launchSettingsIntent(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
         }
+    }
+
+    fun openNotificationListenerSettings() {
+        MediaSessionProxy.openNotificationListenerSettings(appContext)
     }
 
     fun openAppDetailsForBattery() {
