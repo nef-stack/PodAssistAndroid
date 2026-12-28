@@ -4,6 +4,7 @@ import android.app.KeyguardManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
@@ -19,8 +20,9 @@ import kotlinx.coroutines.launch
 /**
  * Transparent lock-screen-capable activity handling background handoffs from AirPodsBridgeService.
  * Waits until this Activity receives real window focus (onWindowFocusChanged(true)) before
- * invoking Activity.showAssist(null), which requires the calling Activity to be the focused
- * top Activity in ActivityTaskManagerService so Android summons the Power-button Gemini overlay.
+ * invoking Activity.showAssist(Bundle), then stays unobtrusively transparent underneath the
+ * Gemini VoiceInteractionSession so finishing this Activity never interrupts Gemini's microphone
+ * startup. Finishes automatically as soon as the overlay dismisses (focus returns) or onStop().
  */
 class VoiceTriggerActivity : ComponentActivity() {
 
@@ -31,6 +33,7 @@ class VoiceTriggerActivity : ComponentActivity() {
 
     private lateinit var settingsDeferred: CompletableDeferred<PodVoiceSettings>
     private var hasTriggered = false
+    private var usedSystemOverlay = false
     private var overlayFocused = false
     private var isFinishingSelf = false
     private var fallbackTriggerJob: Job? = null
@@ -45,6 +48,7 @@ class VoiceTriggerActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         hasTriggered = false
+        usedSystemOverlay = false
         overlayFocused = false
         finishJob?.cancel()
         fallbackTriggerJob?.cancel()
@@ -80,21 +84,35 @@ class VoiceTriggerActivity : ComponentActivity() {
             if (!hasTriggered) {
                 fireAssistantTrigger()
             } else if (overlayFocused) {
-                // User dismissed the Gemini overlay and focus returned to our transparent host
+                // Gemini voice overlay dismissed and focus returned to our transparent host
                 finishSilently()
             }
         } else if (hasTriggered) {
-            // Focus moved away (Gemini floating VoiceInteractionSession overlay is now active!)
+            // Gemini VoiceInteractionSession overlay (or launched app) just took window focus!
             overlayFocused = true
-            scheduleFinish(delayMs = 450L)
+            if (usedSystemOverlay) {
+                // Cancel the "overlay never appeared" safety timer so we DO NOT kill this host
+                // mid-listening (finishing the underlying activity causes One UI to stop the mic).
+                finishJob?.cancel()
+            } else {
+                scheduleFinish(delayMs = 350L)
+            }
         }
     }
 
-    override fun onPause() {
-        super.onPause()
+    override fun onStop() {
+        super.onStop()
         if (hasTriggered && !isFinishingSelf) {
-            scheduleFinish(delayMs = 300L)
+            finishSilently()
         }
+    }
+
+    override fun onTouchEvent(event: MotionEvent?): Boolean {
+        if (hasTriggered && event?.action == MotionEvent.ACTION_DOWN) {
+            finishSilently()
+            return true
+        }
+        return super.onTouchEvent(event)
     }
 
     private fun fireAssistantTrigger() {
@@ -121,11 +139,17 @@ class VoiceTriggerActivity : ComponentActivity() {
                 source = sourceLabel,
                 bypassDebounce = fromBridge,
             )
+            usedSystemOverlay = outcome.usedSystemAssistOverlay
 
-            // Keep this transparent host alive long enough for VoiceInteractionManagerService
-            // to collect assist context and display the Gemini overlay before finishing.
-            val safetyDelayMs = if (outcome.usedSystemAssistOverlay) 2200L else 400L
-            scheduleFinish(delayMs = safetyDelayMs)
+            if (outcome.usedSystemAssistOverlay) {
+                if (overlayFocused) {
+                    finishJob?.cancel()
+                } else {
+                    scheduleFinish(delayMs = 3000L)
+                }
+            } else {
+                scheduleFinish(delayMs = 400L)
+            }
         }
     }
 
@@ -141,6 +165,8 @@ class VoiceTriggerActivity : ComponentActivity() {
     private fun finishSilently() {
         if (isFinishingSelf || isFinishing || isDestroyed) return
         isFinishingSelf = true
+        finishJob?.cancel()
+        fallbackTriggerJob?.cancel()
         finish()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)

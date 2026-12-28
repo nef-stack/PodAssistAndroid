@@ -13,6 +13,8 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -221,7 +223,14 @@ object AssistantLauncher {
             performSubtleHaptic(context)
         }
 
-        if (settings.routeBluetoothScoMic) {
+        val prefersSystemOverlay = settings.targetAssistant == TargetAssistantType.GOOGLE_GEMINI ||
+            settings.targetAssistant == TargetAssistantType.SYSTEM_DEFAULT
+
+        if (prefersSystemOverlay) {
+            // Never hold AudioManager.setCommunicationDevice(SCO) from PodVoice before showAssist:
+            // on Android 12+ it locks the AirPods mic exclusively to PodVoice so Gemini gets silence.
+            clearStaleScoIfHeld(context)
+        } else if (settings.routeBluetoothScoMic) {
             routeAudioToBluetoothSco(context)
         } else {
             clearStaleScoIfHeld(context)
@@ -238,11 +247,8 @@ object AssistantLauncher {
         }
 
         // Refresh timestamp right before invoking the assistant so when Gemini opens the
-        // AirPods Bluetooth SCO microphone 1–5s later, AirPodsBridgeService won't re-trigger.
+        // AirPods Bluetooth SCO microphone while listening, AirPodsBridgeService won't re-trigger.
         lastAssistantLaunchAtMs = System.currentTimeMillis()
-
-        val prefersSystemOverlay = settings.targetAssistant == TargetAssistantType.GOOGLE_GEMINI ||
-            settings.targetAssistant == TargetAssistantType.SYSTEM_DEFAULT
 
         if (prefersSystemOverlay) {
             val activity = context.findActivity()
@@ -252,7 +258,7 @@ object AssistantLauncher {
                     lastAssistantLaunchAtMs = System.currentTimeMillis()
                     PodVoiceRuntimeBus.log(
                         "ASSIST",
-                        "Вызван голосовой оверлей ассистента (Activity.showAssist = true)",
+                        "Вызван голосовой оверлей ассистента (showAssist, invocation_type=6)",
                         EventSeverity.SUCCESS,
                     )
                     return AssistantLaunchOutcome(success = true, usedSystemAssistOverlay = true)
@@ -295,9 +301,10 @@ object AssistantLauncher {
     }
 
     /**
-     * Invokes Android's public Activity.showAssist(null), which routes directly through
-     * VoiceInteractionManagerService to summon the floating Gemini / Assistant voice overlay
-     * (identical to long-pressing the Power button on Samsung Galaxy S22).
+     * Invokes Android's public Activity.showAssist(Bundle) with the AOSP PhoneWindowManager
+     * Power-button long-press metadata (invocation_type = 6, invocation_time_ms), which signals
+     * Gemini / Google VoiceInteractionSession to immediately open in active microphone listening
+     * mode rather than passive idle mode.
      * Retries once after a brief delay if the window focus transition on One UI is still settling.
      */
     private suspend fun tryShowSystemAssistOverlay(activity: Activity): Boolean {
@@ -306,7 +313,7 @@ object AssistantLauncher {
                 false
             } else {
                 try {
-                    activity.showAssist(null)
+                    activity.showAssist(buildPowerButtonAssistArgs())
                 } catch (e: Exception) {
                     PodVoiceRuntimeBus.log(
                         "ASSIST",
@@ -325,12 +332,18 @@ object AssistantLauncher {
                 false
             } else {
                 try {
-                    activity.showAssist(null)
+                    activity.showAssist(buildPowerButtonAssistArgs())
                 } catch (_: Exception) {
                     false
                 }
             }
         }
+    }
+
+    private fun buildPowerButtonAssistArgs(): Bundle = Bundle().apply {
+        // AssistUtils.INVOCATION_TYPE_POWER_BUTTON_LONG_PRESS = 6
+        putInt("invocation_type", 6)
+        putLong("invocation_time_ms", SystemClock.elapsedRealtime())
     }
 
     private fun Context.findActivity(): Activity? {

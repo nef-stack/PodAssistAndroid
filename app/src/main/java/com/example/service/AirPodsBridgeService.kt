@@ -55,7 +55,7 @@ class AirPodsBridgeService : Service() {
         private const val NOTIFICATION_CHANNEL_ID = "podvoice_airpods_bridge"
         private const val NOTIFICATION_ID = 4042
         private const val LONG_PRESS_THRESHOLD_MS = 520L
-        private const val SELF_SCO_IGNORE_WINDOW_MS = 10_000L
+        private const val SELF_SCO_IGNORE_WINDOW_MS = 25_000L
         private const val ACTION_BATTERY_LEVEL_CHANGED = "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED"
         private const val EXTRA_BATTERY_LEVEL = "android.bluetooth.device.extra.BATTERY_LEVEL"
 
