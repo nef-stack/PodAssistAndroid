@@ -51,9 +51,9 @@
     <string name="section_target_assistant">Целевой ассистент на телефоне</string>
     <string name="section_target_assistant_desc">Выберите ассистента, который откроется при длительном удержании кнопки на ножке AirPods 4.</string>
     <string name="assistant_default_system">Системный (как кнопка Power)</string>
-    <string name="assistant_default_system_desc">Вызывает голосовой ассистент по умолчанию через ACTION_VOICE_COMMAND (Gemini / Bixby)</string>
+    <string name="assistant_default_system_desc">Вызывает системный голосовой оверлей по умолчанию (как удержание кнопки Power — Gemini / Bixby)</string>
     <string name="assistant_google">Gemini (голосовой оверлей)</string>
-    <string name="assistant_google_desc">Всплывающий голосовой оверлей Gemini / Google без открытия ленты Google</string>
+    <string name="assistant_google_desc">Всплывающий голосовой оверлей Gemini в режиме прослушивания (как кнопка Power на Samsung S22)</string>
     <string name="assistant_gemini_app">Приложение Gemini</string>
     <string name="assistant_gemini_app_desc">Открывает приложение Gemini (com.google.android.apps.bard) напрямую</string>
     <string name="assistant_bixby">Samsung Bixby</string>

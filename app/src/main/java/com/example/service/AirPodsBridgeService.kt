@@ -55,7 +55,7 @@ class AirPodsBridgeService : Service() {
         private const val NOTIFICATION_CHANNEL_ID = "podvoice_airpods_bridge"
         private const val NOTIFICATION_ID = 4042
         private const val LONG_PRESS_THRESHOLD_MS = 520L
-        private const val SELF_SCO_IGNORE_WINDOW_MS = 2800L
+        private const val SELF_SCO_IGNORE_WINDOW_MS = 10_000L
         private const val ACTION_BATTERY_LEVEL_CHANGED = "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED"
         private const val EXTRA_BATTERY_LEVEL = "android.bluetooth.device.extra.BATTERY_LEVEL"
 
@@ -383,11 +383,11 @@ class AirPodsBridgeService : Service() {
 
             ACTION_MANUAL_TRIGGER -> {
                 serviceScope.launch {
-                    AssistantLauncher.triggerAssistant(
+                    AssistantLauncher.triggerFromBackground(
                         context = applicationContext,
                         settings = currentSettings,
                         source = "Уведомление PodVoice",
-                        bypassDebounce = true,
+                        onStartHfpVoiceRecognition = ::startBluetoothVoiceRecognition,
                     )
                 }
                 return START_STICKY
@@ -749,8 +749,11 @@ class AirPodsBridgeService : Service() {
     }
 
     private fun isRecentSelfScoRequest(): Boolean {
-        val delta = System.currentTimeMillis() - AssistantLauncher.lastSelfScoRequestAtMs
-        return delta in 0..SELF_SCO_IGNORE_WINDOW_MS
+        val now = System.currentTimeMillis()
+        val scoDelta = now - AssistantLauncher.lastSelfScoRequestAtMs
+        val launchDelta = now - AssistantLauncher.lastAssistantLaunchAtMs
+        return scoDelta in 0..SELF_SCO_IGNORE_WINDOW_MS ||
+            launchDelta in 0..SELF_SCO_IGNORE_WINDOW_MS
     }
 
     private fun isPhoneCallActive(): Boolean {

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
@@ -33,6 +34,11 @@ data class DiscoveredAssistant(
     val label: String,
 )
 
+data class AssistantLaunchOutcome(
+    val success: Boolean,
+    val usedSystemAssistOverlay: Boolean = false,
+)
+
 object AssistantLauncher {
 
     private const val PKG_GOOGLE = "com.google.android.googlequicksearchbox"
@@ -43,6 +49,10 @@ object AssistantLauncher {
 
     @Volatile
     private var lastLaunchedAtMs = 0L
+
+    @Volatile
+    var lastAssistantLaunchAtMs: Long = 0L
+        private set
 
     @Volatile
     var lastSelfScoRequestAtMs: Long = 0L
@@ -110,7 +120,7 @@ object AssistantLauncher {
     /**
      * Invoked from AirPodsBridgeService when a gesture fires in the background.
      * Hands off to VoiceTriggerActivity (allowed via CompanionDeviceManager BAL exemption)
-     * so the screen wakes cleanly and the Assistant opens from a foreground Activity context.
+     * so the screen wakes cleanly and the Assistant opens from a focused foreground Activity.
      */
     suspend fun triggerFromBackground(
         context: Context,
@@ -124,6 +134,7 @@ object AssistantLauncher {
             return false
         }
         lastLaunchedAtMs = now
+        lastAssistantLaunchAtMs = now
 
         val hasCompanion = CompanionBridgeHelper.hasActiveAssociation(context)
         PodVoiceRuntimeBus.updateState {
@@ -172,7 +183,8 @@ object AssistantLauncher {
 
     /**
      * Triggers haptic/chime and launches the configured voice assistant visibly.
-     * Prefer passing a foreground Activity context (VoiceTriggerActivity or MainActivity).
+     * Prefer passing a focused foreground Activity context (VoiceTriggerActivity or MainActivity)
+     * so Activity.showAssist(null) can summon the native Power-button Gemini voice overlay.
      */
     suspend fun triggerAssistant(
         context: Context,
@@ -180,12 +192,22 @@ object AssistantLauncher {
         source: String,
         bypassDebounce: Boolean = false,
     ): Boolean {
+        return triggerAssistantWithOutcome(context, settings, source, bypassDebounce).success
+    }
+
+    suspend fun triggerAssistantWithOutcome(
+        context: Context,
+        settings: PodVoiceSettings,
+        source: String,
+        bypassDebounce: Boolean = false,
+    ): AssistantLaunchOutcome {
         val now = System.currentTimeMillis()
         if (!bypassDebounce && now - lastLaunchedAtMs < DEBOUNCE_WINDOW_MS) {
             PodVoiceRuntimeBus.log("TRIGGER", "Повторный импульс ($source) отфильтрован", EventSeverity.INFO)
-            return false
+            return AssistantLaunchOutcome(success = false)
         }
         lastLaunchedAtMs = now
+        lastAssistantLaunchAtMs = now
 
         PodVoiceRuntimeBus.updateState {
             it.copy(
@@ -215,25 +237,109 @@ object AssistantLauncher {
             delay(settings.triggerDelayMs.toLong())
         }
 
+        // Refresh timestamp right before invoking the assistant so when Gemini opens the
+        // AirPods Bluetooth SCO microphone 1–5s later, AirPodsBridgeService won't re-trigger.
+        lastAssistantLaunchAtMs = System.currentTimeMillis()
+
+        val prefersSystemOverlay = settings.targetAssistant == TargetAssistantType.GOOGLE_GEMINI ||
+            settings.targetAssistant == TargetAssistantType.SYSTEM_DEFAULT
+
+        if (prefersSystemOverlay) {
+            val activity = context.findActivity()
+            if (activity != null) {
+                val overlayShown = tryShowSystemAssistOverlay(activity)
+                if (overlayShown) {
+                    lastAssistantLaunchAtMs = System.currentTimeMillis()
+                    PodVoiceRuntimeBus.log(
+                        "ASSIST",
+                        "Вызван голосовой оверлей ассистента (Activity.showAssist = true)",
+                        EventSeverity.SUCCESS,
+                    )
+                    return AssistantLaunchOutcome(success = true, usedSystemAssistOverlay = true)
+                } else {
+                    PodVoiceRuntimeBus.log(
+                        "ASSIST",
+                        "Activity.showAssist вернул false — переход к резервному запуску",
+                        EventSeverity.WARNING,
+                    )
+                }
+            } else {
+                PodVoiceRuntimeBus.log(
+                    "ASSIST",
+                    "Нет активного окна для showAssist — резервный запуск через Intent",
+                    EventSeverity.WARNING,
+                )
+            }
+        }
+
         val launchedComponent = withContext(Dispatchers.Main) {
             launchTargetAssistantIntent(context, settings)
         }
 
         if (launchedComponent != null) {
+            lastAssistantLaunchAtMs = System.currentTimeMillis()
             PodVoiceRuntimeBus.log(
                 "ASSIST",
                 "Открыт ассистент: $launchedComponent",
                 EventSeverity.SUCCESS,
             )
-            return true
+            return AssistantLaunchOutcome(success = true, usedSystemAssistOverlay = false)
         } else {
             PodVoiceRuntimeBus.log(
                 "ASSIST",
                 "Не найден подходящий ассистент на устройстве. Проверьте настройки ассистента.",
                 EventSeverity.ERROR,
             )
-            return false
+            return AssistantLaunchOutcome(success = false, usedSystemAssistOverlay = false)
         }
+    }
+
+    /**
+     * Invokes Android's public Activity.showAssist(null), which routes directly through
+     * VoiceInteractionManagerService to summon the floating Gemini / Assistant voice overlay
+     * (identical to long-pressing the Power button on Samsung Galaxy S22).
+     * Retries once after a brief delay if the window focus transition on One UI is still settling.
+     */
+    private suspend fun tryShowSystemAssistOverlay(activity: Activity): Boolean {
+        val firstAttempt = withContext(Dispatchers.Main) {
+            if (activity.isFinishing || activity.isDestroyed) {
+                false
+            } else {
+                try {
+                    activity.showAssist(null)
+                } catch (e: Exception) {
+                    PodVoiceRuntimeBus.log(
+                        "ASSIST",
+                        "Ошибка showAssist: ${e.javaClass.simpleName}",
+                        EventSeverity.WARNING,
+                    )
+                    false
+                }
+            }
+        }
+        if (firstAttempt) return true
+
+        delay(140)
+        return withContext(Dispatchers.Main) {
+            if (activity.isFinishing || activity.isDestroyed) {
+                false
+            } else {
+                try {
+                    activity.showAssist(null)
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+    }
+
+    private fun Context.findActivity(): Activity? {
+        var current: Context? = this
+        while (current is ContextWrapper) {
+            if (current is Activity) return current
+            current = current.baseContext
+        }
+        return current as? Activity
     }
 
     private fun launchVoiceTriggerTrampoline(context: Context, source: String): Boolean {
@@ -275,8 +381,10 @@ object AssistantLauncher {
 
     private fun launchTargetAssistantIntent(context: Context, settings: PodVoiceSettings): String? {
         val pm = context.packageManager
-        val isActivityContext = context is Activity
-        val candidates = buildCandidateIntents(context, settings, addNewTaskFlag = !isActivityContext)
+        val activity = context.findActivity()
+        val isActivityContext = activity != null
+        val launchCtx: Context = activity ?: context
+        val candidates = buildCandidateIntents(launchCtx, settings, addNewTaskFlag = !isActivityContext)
 
         for (intent in candidates) {
             val resolved = try {
@@ -304,9 +412,9 @@ object AssistantLauncher {
                         .setPendingIntentBackgroundActivityStartMode(
                             ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
                         )
-                    context.startActivity(intent, opts.toBundle())
+                    launchCtx.startActivity(intent, opts.toBundle())
                 } else {
-                    context.startActivity(intent)
+                    launchCtx.startActivity(intent)
                 }
                 val shortClass = activityInfo.name.substringAfterLast('.')
                 val actionShort = intent.action?.substringAfterLast('.') ?: "LAUNCH"
@@ -323,9 +431,10 @@ object AssistantLauncher {
     }
 
     /**
-     * Prioritizes Intent.ACTION_VOICE_COMMAND, which invokes the floating Gemini / Assistant
-     * voice overlay (identical to holding the Power button on Samsung S22) instead of
-     * Intent.ACTION_ASSIST on Google App which opens the main Google Search feed.
+     * Fallback intents used when Activity.showAssist(null) is not applicable (e.g., explicit
+     * Gemini App, Bixby, Custom package) or returned false.
+     * Deliberately avoids ACTION_VOICE_COMMAND on Google App (HandsFreeActivity), which is a
+     * non-interactive no-op stub on modern Samsung Galaxy S22 + Gemini builds.
      */
     private fun buildCandidateIntents(
         context: Context,
@@ -342,12 +451,12 @@ object AssistantLauncher {
         fun addVoiceForPackage(pkg: String) {
             if (!isPackageInstalled(context.packageManager, pkg)) return
             list.add(
-                Intent(Intent.ACTION_VOICE_COMMAND)
+                Intent(Intent.ACTION_ASSIST)
                     .setPackage(pkg)
                     .withBaseFlags()
             )
             list.add(
-                Intent(Intent.ACTION_ASSIST)
+                Intent(Intent.ACTION_VOICE_COMMAND)
                     .setPackage(pkg)
                     .withBaseFlags()
             )
@@ -358,26 +467,12 @@ object AssistantLauncher {
 
         when (settings.targetAssistant) {
             TargetAssistantType.GOOGLE_GEMINI -> {
-                // 1. Pure ACTION_VOICE_COMMAND (now that VoiceTriggerActivity doesn't intercept it)
-                //    routes directly to Samsung's configured Power-button Gemini Voice Overlay!
-                if (isPackageInstalled(context.packageManager, PKG_GOOGLE)) {
-                    list.add(
-                        Intent(Intent.ACTION_VOICE_COMMAND)
-                            .setPackage(PKG_GOOGLE)
-                            .withBaseFlags()
-                    )
-                }
-                list.add(Intent(Intent.ACTION_VOICE_COMMAND).withBaseFlags())
                 if (isPackageInstalled(context.packageManager, PKG_GEMINI)) {
-                    list.add(
-                        Intent(Intent.ACTION_VOICE_COMMAND)
-                            .setPackage(PKG_GEMINI)
-                            .withBaseFlags()
-                    )
                     context.packageManager.getLaunchIntentForPackage(PKG_GEMINI)?.let { launch ->
                         list.add(launch.withBaseFlags())
                     }
                 }
+                list.add(Intent(Intent.ACTION_ASSIST).withBaseFlags())
             }
 
             TargetAssistantType.GEMINI_APP -> {
@@ -386,7 +481,7 @@ object AssistantLauncher {
                         list.add(launch.withBaseFlags())
                     }
                 }
-                list.add(Intent(Intent.ACTION_VOICE_COMMAND).withBaseFlags())
+                list.add(Intent(Intent.ACTION_ASSIST).withBaseFlags())
             }
 
             TargetAssistantType.SAMSUNG_BIXBY -> {
@@ -400,15 +495,7 @@ object AssistantLauncher {
             }
 
             TargetAssistantType.SYSTEM_DEFAULT -> {
-                // Unscoped ACTION_VOICE_COMMAND invokes the system Power-button voice assistant
-                list.add(Intent(Intent.ACTION_VOICE_COMMAND).withBaseFlags())
-                if (isPackageInstalled(context.packageManager, PKG_GOOGLE)) {
-                    list.add(
-                        Intent(Intent.ACTION_VOICE_COMMAND)
-                            .setPackage(PKG_GOOGLE)
-                            .withBaseFlags()
-                    )
-                }
+                list.add(Intent(Intent.ACTION_ASSIST).withBaseFlags())
                 if (isPackageInstalled(context.packageManager, PKG_GEMINI)) {
                     context.packageManager.getLaunchIntentForPackage(PKG_GEMINI)?.let { launch ->
                         list.add(launch.withBaseFlags())
@@ -417,10 +504,7 @@ object AssistantLauncher {
             }
         }
 
-        // Universal voice command fallback
-        list.add(Intent(Intent.ACTION_VOICE_COMMAND).withBaseFlags())
         list.add(Intent(RecognizerIntent.ACTION_WEB_SEARCH).withBaseFlags())
-
         return list
     }
 
