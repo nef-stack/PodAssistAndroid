@@ -71,24 +71,19 @@
             </intent-filter>
         </activity>
 
-        <!-- Transparent trampoline capturing AirPods 4 HFP long-press (ACTION_VOICE_COMMAND) even on lock screen -->
+        <!-- Transparent trampoline capturing AirPods 4 HFP long-press (ACTION_VOICE_COMMAND) and bridge handoffs -->
         <activity
             android:name=".VoiceTriggerActivity"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/app_name"
             android:launchMode="singleInstance"
-            android:noHistory="true"
             android:showWhenLocked="true"
             android:taskAffinity=""
             android:theme="@style/Theme.PodVoice.Trigger"
             android:turnScreenOn="true">
             <intent-filter>
                 <action android:name="android.intent.action.VOICE_COMMAND" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

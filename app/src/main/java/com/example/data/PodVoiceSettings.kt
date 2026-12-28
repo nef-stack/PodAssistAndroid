@@ -70,7 +70,7 @@ class SettingsRepository(private val context: Context) {
         val TRIPLE_PRESS_TRIGGER = booleanPreferencesKey("triple_press_trigger")
         val ACTIVATION_CHIME = booleanPreferencesKey("activation_chime")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
-        val ROUTE_BT_SCO = booleanPreferencesKey("route_bt_sco")
+        val ROUTE_BT_SCO = booleanPreferencesKey("force_bt_sco_v2")
         val WAKE_LOCK_SCREEN = booleanPreferencesKey("wake_lock_screen")
         val TRIGGER_DELAY_MS = intPreferencesKey("trigger_delay_ms")
         val LEFT_STEM_ACTION = stringPreferencesKey("left_stem_action")

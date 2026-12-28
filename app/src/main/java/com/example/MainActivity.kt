@@ -245,7 +245,7 @@ fun PodVoiceApp(viewModel: PodVoiceViewModel = viewModel()) {
                         PodVoiceTab.DASHBOARD -> DashboardScreen(
                             uiState = uiState,
                             onToggleBridge = viewModel::toggleBridge,
-                            onTestTrigger = viewModel::testAssistantTrigger,
+                            onTestTrigger = { viewModel.testAssistantTrigger(context) },
                             onOpenDevicePicker = {
                                 viewModel.refreshEnvironment()
                                 showDevicePicker = true

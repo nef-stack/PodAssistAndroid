@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import com.example.assistant.AssistantLauncher
 import com.example.data.SettingsRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -52,6 +53,8 @@ class VoiceTriggerActivity : ComponentActivity() {
                 bypassDebounce = fromBridge,
             )
 
+            // Give Samsung One UI time to complete window focus transition to the Assistant overlay
+            delay(350)
             finish()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)

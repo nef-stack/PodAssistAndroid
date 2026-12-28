@@ -1,5 +1,6 @@
 package com.example.assistant
 
+import android.app.Activity
 import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.Context
@@ -55,7 +56,6 @@ object AssistantLauncher {
         val queryIntents = listOf(
             Intent(Intent.ACTION_ASSIST),
             Intent(Intent.ACTION_VOICE_COMMAND),
-            Intent(RecognizerIntent.ACTION_VOICE_SEARCH_HANDS_FREE),
         )
 
         for (intent in queryIntents) {
@@ -108,17 +108,9 @@ object AssistantLauncher {
     }
 
     /**
-     * Entry point called from AirPodsBridgeService (background foreground-service context).
-     *
-     * On Android 14–16 (Samsung One UI), calling startActivity() directly from a background service
-     * is silently dropped by Background Activity Launch (BAL) restrictions unless the app has a
-     * CompanionDeviceManager association. Here we:
-     * 1) Always provide immediate haptic/chime feedback and launch VoiceTriggerActivity using
-     *    MODE_BACKGROUND_ACTIVITY_START_ALLOWED (wakes lockscreen & hands off to Assistant from
-     *    a foreground Activity context).
-     * 2) If CompanionDeviceManager is not yet associated, also invoke system-level
-     *    BluetoothHeadset.startVoiceRecognition() so Samsung Bluetooth stack opens the default
-     *    voice assistant even without BAL exemption, and log clear instructions.
+     * Invoked from AirPodsBridgeService when a gesture fires in the background.
+     * Hands off to VoiceTriggerActivity (allowed via CompanionDeviceManager BAL exemption)
+     * so the screen wakes cleanly and the Assistant opens from a foreground Activity context.
      */
     suspend fun triggerFromBackground(
         context: Context,
@@ -157,7 +149,7 @@ object AssistantLauncher {
             } else {
                 PodVoiceRuntimeBus.log(
                     "BAL",
-                    "Нет привязки CompanionDeviceManager — Samsung One UI может блокировать открытие ассистента из фона. Нажмите «Привязать AirPods» на вкладке Пульт.",
+                    "Нет привязки CompanionDeviceManager — нажмите «Привязать» на вкладке Пульт.",
                     EventSeverity.WARNING,
                 )
             }
@@ -179,8 +171,8 @@ object AssistantLauncher {
     }
 
     /**
-     * Launches the target voice assistant directly (ideal when invoked from a foreground Activity
-     * such as VoiceTriggerActivity or the Test button in MainActivity).
+     * Triggers haptic/chime and launches the configured voice assistant visibly.
+     * Prefer passing a foreground Activity context (VoiceTriggerActivity or MainActivity).
      */
     suspend fun triggerAssistant(
         context: Context,
@@ -209,6 +201,8 @@ object AssistantLauncher {
 
         if (settings.routeBluetoothScoMic) {
             routeAudioToBluetoothSco(context)
+        } else {
+            clearStaleScoIfHeld(context)
         }
 
         if (settings.activationChimeEnabled) {
@@ -246,7 +240,6 @@ object AssistantLauncher {
         val intent = Intent(context, VoiceTriggerActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
                     Intent.FLAG_ACTIVITY_NO_ANIMATION
             )
             putExtra(VoiceTriggerActivity.EXTRA_FROM_BRIDGE, true)
@@ -282,11 +275,16 @@ object AssistantLauncher {
 
     private fun launchTargetAssistantIntent(context: Context, settings: PodVoiceSettings): String? {
         val pm = context.packageManager
-        val candidates = buildCandidateIntents(context, settings)
+        val isActivityContext = context is Activity
+        val candidates = buildCandidateIntents(context, settings, addNewTaskFlag = !isActivityContext)
+
         for (intent in candidates) {
             val resolved = try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+                    pm.resolveActivity(
+                        intent,
+                        PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
+                    )
                 } else {
                     @Suppress("DEPRECATION")
                     pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
@@ -295,14 +293,13 @@ object AssistantLauncher {
                 null
             } ?: continue
 
-            val resolvedPkg = resolved.activityInfo?.packageName ?: continue
+            val activityInfo = resolved.activityInfo ?: continue
+            val resolvedPkg = activityInfo.packageName ?: continue
             if (resolvedPkg == context.packageName) continue
-
-            // Avoid Android ResolverActivity loops when a specific package was requested
             if (resolvedPkg == "android" && intent.`package` != null) continue
 
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                if (!isActivityContext && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     val opts = ActivityOptions.makeBasic()
                         .setPendingIntentBackgroundActivityStartMode(
                             ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
@@ -311,72 +308,139 @@ object AssistantLauncher {
                 } else {
                     context.startActivity(intent)
                 }
-                return "$resolvedPkg (${intent.action?.substringAfterLast('.') ?: "LAUNCH"})"
-            } catch (_: Exception) {
-                // Try next fallback candidate
+                val shortClass = activityInfo.name.substringAfterLast('.')
+                val actionShort = intent.action?.substringAfterLast('.') ?: "LAUNCH"
+                return "$resolvedPkg/$shortClass ($actionShort)"
+            } catch (e: Exception) {
+                PodVoiceRuntimeBus.log(
+                    "ASSIST",
+                    "Пропуск $resolvedPkg (${intent.action?.substringAfterLast('.')}): ${e.javaClass.simpleName}",
+                    EventSeverity.WARNING,
+                )
             }
         }
         return null
     }
 
-    private fun buildCandidateIntents(context: Context, settings: PodVoiceSettings): List<Intent> {
+    /**
+     * Prioritizes Intent.ACTION_ASSIST (the real visible Google Assistant / Gemini / Bixby
+     * bottom-sheet overlay on Samsung S22 Android 14–16) instead of the deprecated headless
+     * VOICE_SEARCH_HANDS_FREE intent.
+     */
+    private fun buildCandidateIntents(
+        context: Context,
+        settings: PodVoiceSettings,
+        addNewTaskFlag: Boolean,
+    ): List<Intent> {
         val list = mutableListOf<Intent>()
-        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        val baseFlags = if (addNewTaskFlag) Intent.FLAG_ACTIVITY_NEW_TASK else 0
+
+        fun Intent.withBaseFlags(): Intent = apply {
+            if (baseFlags != 0) addFlags(baseFlags)
+        }
 
         fun addForPackage(pkg: String) {
             if (!isPackageInstalled(context.packageManager, pkg)) return
-            list.add(
-                Intent(Intent.ACTION_VOICE_COMMAND)
-                    .setPackage(pkg)
-                    .addFlags(flags)
-            )
+            // 1. ACTION_ASSIST opens the visible listening overlay (Gemini / Google Assistant / Bixby)
             list.add(
                 Intent(Intent.ACTION_ASSIST)
+                    .addCategory(Intent.CATEGORY_DEFAULT)
                     .setPackage(pkg)
-                    .addFlags(flags)
+                    .withBaseFlags()
             )
+            // 2. ACTION_VOICE_COMMAND secondary fallback
             list.add(
-                Intent(RecognizerIntent.ACTION_VOICE_SEARCH_HANDS_FREE)
+                Intent(Intent.ACTION_VOICE_COMMAND)
+                    .addCategory(Intent.CATEGORY_DEFAULT)
                     .setPackage(pkg)
-                    .putExtra(RecognizerIntent.EXTRA_SECURE, false)
-                    .addFlags(flags)
+                    .withBaseFlags()
             )
+            // 3. Direct app launch fallback (guarantees visible UI, e.g. Gemini / ChatGPT / Perplexity)
             context.packageManager.getLaunchIntentForPackage(pkg)?.let { launch ->
-                list.add(launch.addFlags(flags))
+                list.add(launch.withBaseFlags())
             }
         }
 
         when (settings.targetAssistant) {
             TargetAssistantType.GOOGLE_GEMINI -> {
+                // Prefer ACTION_ASSIST on Google App (handles both Gemini overlay & Google Assistant on S22)
+                if (isPackageInstalled(context.packageManager, PKG_GOOGLE)) {
+                    list.add(
+                        Intent(Intent.ACTION_ASSIST)
+                            .addCategory(Intent.CATEGORY_DEFAULT)
+                            .setPackage(PKG_GOOGLE)
+                            .withBaseFlags()
+                    )
+                }
+                if (isPackageInstalled(context.packageManager, PKG_GEMINI)) {
+                    list.add(
+                        Intent(Intent.ACTION_ASSIST)
+                            .addCategory(Intent.CATEGORY_DEFAULT)
+                            .setPackage(PKG_GEMINI)
+                            .withBaseFlags()
+                    )
+                    context.packageManager.getLaunchIntentForPackage(PKG_GEMINI)?.let { launch ->
+                        list.add(launch.withBaseFlags())
+                    }
+                }
                 addForPackage(PKG_GOOGLE)
-                addForPackage(PKG_GEMINI)
             }
+
             TargetAssistantType.SAMSUNG_BIXBY -> {
                 addForPackage(PKG_BIXBY)
             }
+
             TargetAssistantType.CUSTOM_PACKAGE -> {
                 if (settings.customAssistantPackage.isNotBlank()) {
                     addForPackage(settings.customAssistantPackage)
                 }
             }
+
             TargetAssistantType.SYSTEM_DEFAULT -> {
+                // Pure ACTION_ASSIST resolves directly to the Samsung One UI Default Digital Assistant
                 list.add(
-                    Intent(RecognizerIntent.ACTION_VOICE_SEARCH_HANDS_FREE)
-                        .putExtra(RecognizerIntent.EXTRA_SECURE, false)
-                        .addFlags(flags)
+                    Intent(Intent.ACTION_ASSIST)
+                        .addCategory(Intent.CATEGORY_DEFAULT)
+                        .withBaseFlags()
                 )
-                list.add(Intent(Intent.ACTION_ASSIST).addFlags(flags))
+                addForPackage(PKG_GOOGLE)
+                addForPackage(PKG_GEMINI)
+                addForPackage(PKG_BIXBY)
             }
         }
 
+        // Universal visible fallbacks
         val installedAssistants = discoverInstalledAssistants(context)
         for (assistant in installedAssistants) {
-            list.add(Intent(Intent.ACTION_VOICE_COMMAND).setPackage(assistant.packageName).addFlags(flags))
-            list.add(Intent(Intent.ACTION_ASSIST).setPackage(assistant.packageName).addFlags(flags))
+            list.add(
+                Intent(Intent.ACTION_ASSIST)
+                    .addCategory(Intent.CATEGORY_DEFAULT)
+                    .setPackage(assistant.packageName)
+                    .withBaseFlags()
+            )
         }
-        list.add(Intent(RecognizerIntent.ACTION_WEB_SEARCH).addFlags(flags))
+        list.add(Intent(RecognizerIntent.ACTION_WEB_SEARCH).withBaseFlags())
 
         return list
+    }
+
+    private fun clearStaleScoIfHeld(context: Context) {
+        val audioManager = context.getSystemService(AudioManager::class.java) ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (audioManager.communicationDevice != null) {
+                    audioManager.clearCommunicationDevice()
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                if (audioManager.isBluetoothScoOn) {
+                    audioManager.stopBluetoothSco()
+                    audioManager.isBluetoothScoOn = false
+                }
+            }
+        } catch (_: Exception) {
+            // ignore
+        }
     }
 
     private fun routeAudioToBluetoothSco(context: Context) {

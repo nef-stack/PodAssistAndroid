@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
 import android.net.Uri
@@ -215,11 +216,11 @@ class PodVoiceViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun testAssistantTrigger() {
+    fun testAssistantTrigger(launchContext: Context = appContext) {
         val snapshot = uiState.value.settings
         viewModelScope.launch {
             val ok = AssistantLauncher.triggerAssistant(
-                context = appContext,
+                context = launchContext,
                 settings = snapshot,
                 source = "Тест из PodVoice",
                 bypassDebounce = true,
